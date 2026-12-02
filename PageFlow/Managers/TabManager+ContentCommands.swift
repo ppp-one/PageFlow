@@ -63,6 +63,32 @@ extension TabManager {
     /// The active tab's command surface. `nil` when no tab is active.
     var activeCommands: (any ContentCommands)? { activeTabID.flatMap(commands(for:)) }
 
+    /// The Add Note button: highlights the selected text of the active PDF
+    /// and opens its note for typing. With no text selected, it shows the
+    /// notes list and says what to do.
+    func addNoteToSelection() {
+        guard case .pdf(let runtime) = activeRender, runtime.pdfManager.hasDocument else { return }
+        guard runtime.pdfManager.permissions.annotate else {
+            postTransientToast("This PDF does not allow notes.")
+            return
+        }
+        if runtime.annotationManager.hasSelection {
+            runtime.annotationManager.highlightSelection()
+        } else {
+            showingComments = true
+            postTransientToast("Select text in the page first. Then click Add Note.")
+        }
+    }
+
+    /// Read Aloud for the PDF in view: starts, or stops when it is reading.
+    /// A book's Read Aloud belongs to its own content.
+    func toggleReadAloud() {
+        guard case .pdf(let runtime) = activeRender, runtime.pdfManager.hasDocument else { return }
+        if !runtime.pdfManager.readAloud.toggle() {
+            postTransientToast("This PDF has no text to read aloud.")
+        }
+    }
+
     /// A tab's command surface: the one content switch commands route through.
     func commands(for tabID: UUID) -> (any ContentCommands)? {
         guard let session = sessions[tabID] else { return nil }

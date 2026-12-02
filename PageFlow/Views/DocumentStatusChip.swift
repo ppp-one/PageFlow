@@ -29,7 +29,7 @@ struct DocumentStatusBar: View {
     @State private var settingsManager = SettingsManager.shared
 
     private var isVisible: Bool {
-        settingsManager.isPageIndicatorAlwaysVisible || isHovering
+        true
     }
 
     var body: some View {

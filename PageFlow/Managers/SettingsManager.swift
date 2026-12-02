@@ -68,7 +68,7 @@ final class SettingsManager {
         }
 
         /// A preset's colour from its hex form (EPUB highlights store the hex).
-        static func color(fromHex hex: String) -> NSColor? { hexToColor(hex) }
+        nonisolated static func color(fromHex hex: String) -> NSColor? { hexToColor(hex) }
 
         static func hex(from color: NSColor) -> String { colorToHex(color) }
 
@@ -87,7 +87,7 @@ final class SettingsManager {
             return digits.count == 6 ? (value << 8) | 0xFF : value
         }
 
-        private static func hexToColor(_ hex: String) -> NSColor? {
+        nonisolated private static func hexToColor(_ hex: String) -> NSColor? {
             guard let rgba = rgbaValue(hex) else { return nil }
             return NSColor(
                 srgbRed: CGFloat((rgba >> 24) & 0xFF) / 255,
@@ -152,6 +152,10 @@ final class SettingsManager {
         static let commentPresets = "settings.commentPresets"
         static let customShortcuts = "settings.customShortcuts"
         static let toolbarScale = "settings.toolbarScale"
+        static let toolbarItems = "settings.toolbarItems"
+        static let readAloudVoice = "settings.readAloudVoice"
+        static let readAloudSpeed = "settings.readAloudSpeed"
+        static let readAloudSentencePause = "settings.readAloudSentencePause"
         static let topBarAlwaysVisible = "settings.topBarAlwaysVisible"
         static let floatingToolbarAlwaysVisible = "settings.floatingToolbarAlwaysVisible"
         static let pageIndicatorAlwaysVisible = "settings.pageIndicatorAlwaysVisible"
@@ -284,6 +288,36 @@ final class SettingsManager {
                 defaults.set(toolbarScale, forKey: Keys.toolbarScale)
             }
         }
+    }
+
+    /// The buttons in the toolbar and their order, set in Settings.
+    var toolbarLayout = ToolbarLayout.standard {
+        didSet {
+            if !isLoading, toolbarLayout != oldValue {
+                defaults.set(toolbarLayout.storedNames, forKey: Keys.toolbarItems)
+            }
+        }
+    }
+
+    /// The voice Read Aloud uses, by its system identifier. Nil: the best
+    /// voice installed for the document's language (`ReadAloudVoice`).
+    var readAloudVoiceIdentifier: String? {
+        didSet { if !isLoading { defaults.set(readAloudVoiceIdentifier, forKey: Keys.readAloudVoice) } }
+    }
+
+    /// The speeds Read Aloud offers: 1 is the voice's own pace.
+    static let readAloudSpeeds: [Double] = [0.75, 1, 1.25, 1.5, 1.75, 2]
+    /// The pauses between sentences Read Aloud offers, in seconds.
+    static let readAloudSentencePauses: [Double] = [0, 0.25, 0.5, 1]
+
+    /// How fast Read Aloud speaks, for a Mac voice and a voice model alike.
+    var readAloudSpeed = 1.0 {
+        didSet { if !isLoading { defaults.set(readAloudSpeed, forKey: Keys.readAloudSpeed) } }
+    }
+
+    /// Silence added after every sentence, in seconds.
+    var readAloudSentencePause = 0.0 {
+        didSet { if !isLoading { defaults.set(readAloudSentencePause, forKey: Keys.readAloudSentencePause) } }
     }
 
     var isTopBarAlwaysVisible = false {
@@ -499,6 +533,10 @@ final class SettingsManager {
         toolbarScale = Self.defaultToolbarScale
     }
 
+    func resetToolbarLayout() {
+        toolbarLayout = .standard
+    }
+
     // MARK: - Persistence
 
     private func loadSettings() {
@@ -536,6 +574,20 @@ final class SettingsManager {
 
         if defaults.object(forKey: Keys.toolbarScale) != nil {
             toolbarScale = Self.clampedToolbarScale(defaults.double(forKey: Keys.toolbarScale))
+        }
+
+        // An empty stored list is a choice (a bare toolbar), so it is kept.
+        if let names = defaults.stringArray(forKey: Keys.toolbarItems) {
+            toolbarLayout = ToolbarLayout(storedNames: names)
+        }
+
+        readAloudVoiceIdentifier = defaults.string(forKey: Keys.readAloudVoice)
+        // Only the offered values: a stored one outside them is the default.
+        if let speed = defaults.object(forKey: Keys.readAloudSpeed) as? Double, Self.readAloudSpeeds.contains(speed) {
+            readAloudSpeed = speed
+        }
+        if let pause = defaults.object(forKey: Keys.readAloudSentencePause) as? Double, Self.readAloudSentencePauses.contains(pause) {
+            readAloudSentencePause = pause
         }
 
         isTopBarAlwaysVisible = defaults.bool(forKey: Keys.topBarAlwaysVisible)

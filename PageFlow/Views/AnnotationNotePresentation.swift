@@ -16,6 +16,11 @@ struct AnnotationNoteCard<Content: View>: View {
     let onSelect: () -> Void
     let onEdit: () -> Void
     let onDelete: () -> Void
+    /// Lines of the highlighted text shown at rest and while editing.
+    var excerptLines: (resting: Int, editing: Int) = (2, 4)
+    /// One click opens the note for typing (the PDF notes list). Otherwise a
+    /// click selects and a double-click edits.
+    var editsOnClick = false
     @ViewBuilder var content: () -> Content
 
     var body: some View {
@@ -40,7 +45,7 @@ struct AnnotationNoteCard<Content: View>: View {
                             Text(excerpt)
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
-                                .lineLimit(isEditing ? 4 : 2)
+                                .lineLimit(isEditing ? excerptLines.editing : excerptLines.resting)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.trailing, DesignTokens.tabCloseButtonSize)
                         }
@@ -67,7 +72,11 @@ struct AnnotationNoteCard<Content: View>: View {
                 .contentShape(Rectangle())
                 .background {
                     if !isEditing {
-                        ClickCatcher(onSingleClick: onSelect, onDoubleClick: { if canEdit { onEdit() } })
+                        if editsOnClick {
+                            ClickCatcher(onSingleClick: { onSelect(); if canEdit { onEdit() } }, onDoubleClick: nil)
+                        } else {
+                            ClickCatcher(onSingleClick: onSelect, onDoubleClick: { if canEdit { onEdit() } })
+                        }
                     }
                 }
                 .pageFlowClickCursor(when: !isEditing)

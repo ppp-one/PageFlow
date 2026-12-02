@@ -14,11 +14,41 @@
 
 import SwiftUI
 
-/// The shared glass panel: header slot above a content slot inside the ONE
-/// width / padding / Liquid Glass treatment.
+private struct SidebarIsDockedKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// True for a sidebar that sits beside the page in a fixed column (the
+    /// PDF window). It then draws a plain window background, full height,
+    /// with no floating glass panel.
+    var sidebarIsDocked: Bool {
+        get { self[SidebarIsDockedKey.self] }
+        set { self[SidebarIsDockedKey.self] = newValue }
+    }
+}
+
+extension View {
+    /// The surface of a side panel: a plain full-height column when docked,
+    /// the floating glass panel otherwise.
+    @ViewBuilder
+    func pageFlowSidebarSurface(docked: Bool) -> some View {
+        if docked {
+            self
+                .frame(maxHeight: .infinity, alignment: .top)
+                .background(Color(nsColor: .windowBackgroundColor))
+        } else {
+            self.pageFlowLiquidGlassPanel(.sidebar)
+        }
+    }
+}
+
+/// The shared sidebar panel: header slot above a content slot inside the ONE
+/// width / padding / surface treatment.
 struct GlassSidebarShell<Header: View, Content: View>: View {
     @ViewBuilder var header: Header
     @ViewBuilder var content: Content
+    @Environment(\.sidebarIsDocked) private var isDocked
 
     var body: some View {
         VStack(alignment: .leading, spacing: DesignTokens.spacingXS) {
@@ -30,7 +60,7 @@ struct GlassSidebarShell<Header: View, Content: View>: View {
             content
         }
         .frame(width: DesignTokens.sidebarWidth)
-        .pageFlowLiquidGlassPanel(.sidebar)
+        .pageFlowSidebarSurface(docked: isDocked)
     }
 }
 

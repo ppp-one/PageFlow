@@ -153,6 +153,7 @@ final class PDFContent {
         // The markup managers are configured with the live PDFView later, in
         // PDFViewWrapper.makeNSView(); only window-independent wiring lives here.
         wirePageMutations()
+        wireHighlightNotes()
     }
 
     // MARK: - Lifecycle
@@ -213,6 +214,21 @@ final class PDFContent {
     }
 
     // MARK: - Wiring
+
+    /// Keeps the notes list in step with the Highlight command: a new
+    /// highlight gets a card and its note opens for typing; Undo and Redo of
+    /// the highlight remove and restore the card.
+    private func wireHighlightNotes() {
+        annotationManager.onHighlightsAdded = { [weak commentManager] highlights in
+            commentManager?.adopt(highlights, edit: true)
+        }
+        annotationManager.onAnnotationRestored = { [weak commentManager] annotation in
+            commentManager?.adopt([(annotation, [])], edit: false)
+        }
+        annotationManager.onAnnotationRemoved = { [weak commentManager] annotation in
+            commentManager?.forget(annotation)
+        }
+    }
 
     /// Fans page-structure mutations out to the bookmark and comment managers.
     /// Captured weakly so the handler stored on `pdfManager` never retains its

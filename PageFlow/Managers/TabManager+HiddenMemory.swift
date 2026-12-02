@@ -28,6 +28,7 @@ extension TabManager {
     func noteArrivedHidden(_ session: TabSession) {
         if session.hiddenSince == nil { session.hiddenSince = Date() }
         session.content.epub?.readAloud.stop()
+        session.content.pdf?.pdfManager.readAloud.stop()
         scheduleHiddenTabRelease()
     }
 

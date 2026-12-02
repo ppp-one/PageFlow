@@ -12,13 +12,26 @@ struct EPUBToolbar: View {
     @State private var showingTypographyPopover = false
 
     var body: some View {
-        GlassToolbarShell {
+        CustomizableToolbar(kind: .book) { item in button(for: item) }
+    }
+
+    private var hasBook: Bool { content.book != nil }
+
+    @ViewBuilder
+    private func button(for item: ToolbarItemID) -> some View {
+        // A right-to-left book turns on to the left, as its arrow keys do.
+        let leftTurnsOn = content.book?.pageProgression == .rightToLeft
+        switch item {
+        case .open:
             GlassToolbarButton(icon: "doc", help: "Open a document", action: onOpenFilePicker, label: "Open")
-            Divider().frame(height: 16)
-            // Zoom sits where PDF and Markdown put it: right after Open.
-            let hasBook = content.book != nil
+        case .sidebar:
+            SidebarToolbarButton(showingSidebar: $showingContents, canToggleSidebar: hasBook)
+        case .find:
+            GlassToolbarButton(icon: "magnifyingglass", help: "Find", action: onFind, disabled: !hasBook, label: "Find")
+        case .zoomOut, .actualSize, .zoomIn, .zoomToFit:
             // The "1" button is EPUB's reflow: pages take the window's size.
-            ZoomToolbarGroup(
+            ZoomToolbarButton(
+                item: item,
                 canZoomOut: hasBook && content.canZoomOut,
                 canZoomIn: hasBook && content.canZoomIn,
                 onZoomOut: content.zoomOut,
@@ -30,14 +43,7 @@ struct EPUBToolbar: View {
                              action: content.reflowToFit),
                 fit: .init(isFitted: content.zoom == .fit, isAvailable: hasBook, action: content.zoomToFit)
             )
-            SidebarFindToolbarGroup(
-                showingSidebar: $showingContents,
-                canToggleSidebar: hasBook,
-                canFind: hasBook,
-                onFind: onFind
-            )
-            // PDF's annotation group, in its place: Underline, Highlight, their colours, then a note.
-            Divider().frame(height: 16)
+        case .underline:
             GlassToolbarButton(
                 icon: "underline",
                 help: "Underline the selected text",
@@ -45,6 +51,7 @@ struct EPUBToolbar: View {
                 disabled: !hasSelection,
                 label: "Underline"
             )
+        case .highlight:
             GlassToolbarButton(
                 icon: "highlighter",
                 help: "Highlight the selected text",
@@ -52,23 +59,22 @@ struct EPUBToolbar: View {
                 disabled: !hasSelection,
                 label: "Highlight"
             )
+        case .addNote:
+            // The same labelled button a PDF has.
+            AddNoteToolbarButton(action: { content.addNote() }, disabled: !hasBook || !content.canAddNote,
+                                 help: "Add a note to the selected text, or to this page")
+        case .colors:
             AnnotationColorMenu(
                 isUnderlineColor: { SettingsManager.ColorPreset.colorsMatch($0.hex, content.highlights.underlineColor) },
                 isHighlightColor: { SettingsManager.ColorPreset.colorsMatch($0.hex, content.highlights.color) },
                 chooseUnderline: { content.highlights.underlineColor = $0.hex },
                 chooseHighlight: { content.highlights.color = $0.hex },
-                isAvailable: content.book != nil
+                isAvailable: hasBook
             )
+        case .notesPanel:
+            // PDF's notes list: the same button, for the Notes panel beside the pages.
             GlassToolbarButton(
-                icon: "text.bubble",
-                help: "Add a note",
-                action: { content.addNote() },
-                disabled: !hasBook || !content.canAddNote,
-                label: "Add Note"
-            )
-            // PDF's comments toggle: the Notes panel beside the pages.
-            GlassToolbarButton(
-                icon: content.highlights.isPanelShown ? "bubble.right.fill" : "bubble.right",
+                icon: "sidebar.trailing",
                 help: "Show or hide notes",
                 action: {
                     withAnimation(.easeInOut(duration: DesignTokens.animationFast)) { content.highlights.togglePanel() }
@@ -77,61 +83,44 @@ struct EPUBToolbar: View {
                 label: "Notes",
                 isOn: content.highlights.isPanelShown
             )
+        case .bookmark:
             GlassToolbarButton(
                 icon: content.isCurrentLocationBookmarked ? "bookmark.fill" : "bookmark",
                 help: "Add or remove a bookmark on this page",
                 action: content.toggleBookmarkAtCurrentLocation,
-                disabled: content.book == nil,
+                disabled: !hasBook,
                 label: "Bookmark",
                 isOn: content.isCurrentLocationBookmarked
             )
-            readAloudButtons
-            Divider().frame(height: 16)
+        case .readAloud:
+            ReadAloudToolbarButtons(reader: content.readAloud, isAvailable: hasBook, toggle: content.readAloud.toggle)
+        case .textFormatting:
             typographyButton
+        case .pageLayout:
             layoutMenu
-            // PDF's closing groups: Back/Forward retrace jumps, then page turns.
-            Divider().frame(height: 16)
+        case .back:
             GlassToolbarButton(icon: "arrow.uturn.backward", help: "Go back", action: content.goBack,
                                disabled: !content.canGoBack, label: "Back")
+        case .forward:
             GlassToolbarButton(icon: "arrow.uturn.forward", help: "Go forward", action: content.goForward,
                                disabled: !content.canGoForward, label: "Forward")
-            Divider().frame(height: 16)
-            // A right-to-left book turns on to the left, as its arrow keys do.
-            let leftTurnsOn = content.book?.pageProgression == .rightToLeft
+        case .previousPage:
             GlassToolbarButton(icon: "chevron.left", help: leftTurnsOn ? "Next page" : "Previous page",
                                action: { content.turnPage(forward: leftTurnsOn) },
                                disabled: !content.canTurn(forward: leftTurnsOn),
                                label: leftTurnsOn ? "Next Page" : "Previous Page")
+        case .nextPage:
             GlassToolbarButton(icon: "chevron.right", help: leftTurnsOn ? "Previous page" : "Next page",
                                action: { content.turnPage(forward: !leftTurnsOn) },
                                disabled: !content.canTurn(forward: !leftTurnsOn),
                                label: leftTurnsOn ? "Previous Page" : "Next Page")
+        // Not book buttons (`ToolbarItemID.kinds`).
+        case .panMode, .rotate, .table, .checklist, .insert:
+            EmptyView()
         }
     }
 
     private var hasSelection: Bool { content.book != nil && content.highlights.canAnnotateSelection }
-
-    /// Read Aloud, and while it reads, Pause or Resume.
-    @ViewBuilder
-    private var readAloudButtons: some View {
-        let reader = content.readAloud
-        GlassToolbarButton(
-            icon: reader.isActive ? "speaker.slash" : reader.usesNarration ? "headphones" : "speaker.wave.2",
-            help: reader.isActive ? "Stop \(reader.helpNoun)" : reader.startHelp,
-            action: reader.toggle,
-            disabled: content.book == nil,
-            label: reader.isActive ? reader.stopTitle : reader.usesNarration ? reader.startTitle : "Read Aloud",
-            isOn: reader.isActive
-        )
-        if reader.isActive {
-            GlassToolbarButton(
-                icon: reader.state == .paused ? "play" : "pause",
-                help: "\(reader.state == .paused ? "Resume" : "Pause") \(reader.helpNoun)",
-                action: reader.togglePause,
-                label: reader.state == .paused ? reader.resumeTitle : reader.pauseTitle
-            )
-        }
-    }
 
     // MARK: - Layout
 

@@ -6,9 +6,21 @@
 //
 
 import Foundation
+import Observation
+
+/// The pane the Settings window shows. Outside the window so a menu command
+/// (View > Customize Toolbar…) can open Settings on a pane.
+@Observable
+@MainActor
+final class SettingsNavigation {
+    static let shared = SettingsNavigation()
+    var pane: SettingsPane = .general
+}
 
 enum SettingsPane: String, CaseIterable, Identifiable {
     case general
+    case toolbar
+    case readAloud
     case notes
     case books
     case annotations
@@ -19,6 +31,8 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .general: "General"
+        case .toolbar: "Toolbar"
+        case .readAloud: "Read Aloud"
         case .notes: "Notes"
         case .books: "Books"
         case .annotations: "Highlights & Comments"
@@ -29,6 +43,8 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     var systemImage: String {
         switch self {
         case .general: "gearshape"
+        case .toolbar: "rectangle.topthird.inset.filled"
+        case .readAloud: "speaker.wave.2"
         case .notes: "doc.text"
         case .books: "book"
         case .annotations: "highlighter"
@@ -46,12 +62,20 @@ enum SettingsPane: String, CaseIterable, Identifiable {
              ("Always show page number", "status chip indicator word count"),
              ("Compact tabs", "deck"),
              ("Keep this window on top", "float always"),
-             ("Toolbar size", "scale bigger smaller"),
-             ("Magnify toolbar icons on hover", "dock zoom"),
-             ("Show button tooltips on hover", "help"),
              ("Show navigation rail", "thumbnails markers previews"),
              ("Show the rail only at the edge", "hover pointer"),
              ("Version", "about")]
+        case .toolbar:
+            [("Toolbar buttons", "customize add remove hide show order sort move rearrange"),
+             ("Reset toolbar buttons", "defaults"),
+             ("Toolbar size", "scale bigger smaller"),
+             ("Show button tooltips on hover", "help")]
+        case .readAloud:
+            [("Read Aloud voice", "speech speak speaking narration premium enhanced siri natural"),
+             ("Voice models", "kokoro piper local download add remove natural neural offline"),
+             ("Read Aloud speed", "rate faster slower tempo pace"),
+             ("Pause between sentences", "silence gap delay"),
+             ("Play sample", "test hear listen")]
         case .notes:
             [("Color scheme", "markdown theme light dark appearance"),
              ("Font", "markdown typeface family"),

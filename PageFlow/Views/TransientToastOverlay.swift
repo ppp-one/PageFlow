@@ -37,7 +37,7 @@ struct TransientToastOverlay: View {
                     .pageFlowLiquidGlassPanel(.glassPanel)
                     .pageFlowPanelTransition(edge: .bottom)
                     // Above the bottom strip, clear of the status chip and Find.
-                    .padding(.bottom, TopChromeView.height(toolbarScale: SettingsManager.shared.toolbarScale)
+                    .padding(.bottom, TopChromeView.bottomBarHeight(toolbarScale: SettingsManager.shared.toolbarScale)
                         + DesignTokens.spacingXS)
             }
         }

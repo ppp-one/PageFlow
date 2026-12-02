@@ -42,7 +42,7 @@ final class EPUBImageStore: @unchecked Sendable {
     private var inlineDocuments: [String: Data] = [:]
 
     /// One decode of one path; whoever starts it first does the work.
-    private final class Decode {
+    private final class Decode: @unchecked Sendable {
         let done = DispatchGroup()
         var isStarted = false
         init() { done.enter() }
@@ -348,12 +348,12 @@ final class EPUBImageCell: EPUBFixedAttachmentCell {
     func prefetch() { store.prefetchImage(at: path) }
 
     /// The image at display resolution; nil when it can't be decoded.
-    var displayImage: CGImage? { store.image(at: path) }
+    nonisolated var displayImage: CGImage? { store.image(at: path) }
 
-    var isDecoded: Bool { store.hasDecodedImage(at: path) }
+    nonisolated var isDecoded: Bool { store.hasDecodedImage(at: path) }
 
     /// The image decoded large for zooming into.
-    func zoomImage(maxPixelSize: Int) -> CGImage? { store.zoomImage(at: path, maxPixelSize: maxPixelSize) }
+    nonisolated func zoomImage(maxPixelSize: Int) -> CGImage? { store.zoomImage(at: path, maxPixelSize: maxPixelSize) }
 
     override func draw(withFrame cellFrame: NSRect, in controlView: NSView?,
                        characterIndex charIndex: Int, layoutManager: NSLayoutManager) {

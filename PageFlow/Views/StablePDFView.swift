@@ -128,6 +128,8 @@ final class StablePDFView: PDFView {
     var onReaderScroll: (() -> Void)?
 
     private var rightClickMonitor: Any?
+    /// True from the first event of an admitted pinch until it ends (see `beginUserMagnification`).
+    var isPinchAdmitted = false
 
     // MARK: - Keyboard
 
@@ -164,7 +166,9 @@ final class StablePDFView: PDFView {
     deinit {
         pendingScrollRestore?.cancel()
         NotificationCenter.default.removeObserver(self)
-        removeRightClickMonitor()
+        // Inline, not `removeRightClickMonitor()`: Swift 6.1 rejects a call to a
+        // main-actor method from a nonisolated deinit.
+        if let monitor = rightClickMonitor { NSEvent.removeMonitor(monitor) }
     }
 
     func setupRightClickMonitor() {

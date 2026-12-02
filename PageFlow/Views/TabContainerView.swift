@@ -98,6 +98,8 @@ struct TabContainerView: View {
     var body: some View {
         content
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // The content starts below the fixed top bar; the bar never covers it.
+        .padding(.top, TopChromeView.barHeight(toolbarScale: settingsManager.toolbarScale))
         .ignoresSafeArea(.all, edges: .all)
         .overlay(alignment: .top) {
             TopChromeView(tabManager: tabManager)

@@ -43,6 +43,14 @@ final class AnnotationManager {
         set { _highlightColor = newValue }
     }
 
+    /// New highlights with the text lines each one covers, for the notes
+    /// list (`CommentManager.adopt`).
+    @ObservationIgnored var onHighlightsAdded: (([(annotation: PDFAnnotation, lines: [String])]) -> Void)?
+    /// An annotation that Undo or Redo put back on its page.
+    @ObservationIgnored var onAnnotationRestored: ((PDFAnnotation) -> Void)?
+    /// An annotation taken off its page.
+    @ObservationIgnored var onAnnotationRemoved: ((PDFAnnotation) -> Void)?
+
     private weak var pdfManager: PDFManager?
     private var selectionProvider: (() -> (PDFSelection?, PDFPage?))?
     private var undoManagerProvider: (() -> UndoManager?)?
@@ -122,11 +130,13 @@ final class AnnotationManager {
         // Prepare every page before mutating any of them: stale selections or unusable
         // geometry cannot leave a partially applied cross-page command.
         var rectsByPage: [ObjectIdentifier: [CGRect]] = [:]
+        var linesByPage: [ObjectIdentifier: [String]] = [:]
         for line in selection.selectionsByLine() {
             for page in line.pages {
                 let rect = line.bounds(for: page)
                 guard !rect.isNull, !rect.isEmpty else { continue }
                 rectsByPage[ObjectIdentifier(page), default: []].append(rect)
+                if let text = line.string { linesByPage[ObjectIdentifier(page), default: []].append(text) }
             }
         }
         var additions: [(page: PDFPage, annotation: PDFAnnotation)] = []
@@ -156,6 +166,9 @@ final class AnnotationManager {
         undoManager?.setActionName(actionName)
         undoManager?.endUndoGrouping()
         selectedAnnotation = additions.last?.annotation
+        if markupType == .highlight {
+            onHighlightsAdded?(additions.map { ($0.annotation, linesByPage[ObjectIdentifier($0.page)] ?? []) })
+        }
     }
 
     private static func isFinite(_ rect: CGRect) -> Bool {
@@ -230,6 +243,7 @@ final class AnnotationManager {
         guard pdfManager?.permissions.annotate == true else { return }
         page.removeAnnotation(annotation)
         if selectedAnnotation === annotation { selectedAnnotation = nil }
+        onAnnotationRemoved?(annotation)
         pdfManager?.noteVisibleEdit(on: page)
 
         if let undoManager = getUndoManager(for: actionName) {
@@ -246,6 +260,7 @@ final class AnnotationManager {
     private func reAdd(_ annotation: PDFAnnotation, to page: PDFPage, actionName: String) {
         guard pdfManager?.permissions.annotate == true else { return }
         page.addAnnotation(annotation)
+        onAnnotationRestored?(annotation)
         pdfManager?.noteVisibleEdit(on: page)
         registerUndoAdd(annotation, on: page, actionName: actionName)
     }

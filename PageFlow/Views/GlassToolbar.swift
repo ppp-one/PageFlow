@@ -27,9 +27,18 @@ struct ToolbarFoldControl {
     var onPin: () -> Void
 }
 
+// Written out by hand instead of `@Entry`: the Command Line Tools have no
+// SwiftUIMacros plugin, so `@Entry` only builds in Xcode.
+private struct ToolbarFoldKey: EnvironmentKey {
+    static let defaultValue: ToolbarFoldControl? = nil
+}
+
 extension EnvironmentValues {
     /// Set by the top chrome; nil draws the toolbar always open.
-    @Entry var toolbarFold: ToolbarFoldControl?
+    var toolbarFold: ToolbarFoldControl? {
+        get { self[ToolbarFoldKey.self] }
+        set { self[ToolbarFoldKey.self] = newValue }
+    }
 }
 
 /// The open toolbar's natural width, for the chrome's fold decision.
@@ -60,87 +69,19 @@ struct GlassToolbarShell<Items: View>: View {
     }
 }
 
-/// The toolbar's panel and its fold: the same glass panel springs from the
-/// open capsule to a circle as tall as the toolbar (the sphere), its items
-/// fading out as it narrows.
-///
-/// Every fold-dependent piece lives in this modifier so a peek or fold re-runs
-/// only it: the item buttons arrive as `content` and are never rebuilt. Per
-/// frame the fold stays cheap too — the items keep their natural width (only
-/// the panel's width animates), and a plain rectangular clip trims them (a
-/// mask would render the content offscreen each frame). The pointer
-/// is sensed by the chrome's peek zone, which covers the whole toolbar.
+/// The toolbar's layout on the fixed top bar: a plain row of buttons with the
+/// bar's own background behind it. It does not fold to a sphere and it has no
+/// floating glass capsule; those were hard to use on a small screen.
 private struct ToolbarFoldEffect: ViewModifier {
     let metrics: SettingsManager.ToolbarMetrics
     let magnifies: Bool
     let showsTooltips: Bool
 
-    @Environment(\.toolbarFold) private var fold
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var openWidth: CGFloat = 0
-
     func body(content: Content) -> some View {
-        let isOpen = fold?.isOpen ?? true
-        let height = metrics.containerHeight
-        let cornerRadius = isOpen ? DesignTokens.floatingToolbarCornerRadius : height / 2
-
-        HStack(spacing: DesignTokens.spacingXS) {
-            content
-            if let fold {
-                Divider().frame(height: 16)
-                // The trailing button sits where the sphere was, so a click
-                // meant for the sphere that lands after the toolbar opened
-                // still keeps it open.
-                if fold.offersPin {
-                    GlassToolbarButton(icon: "pin", help: "Keep the toolbar open", action: fold.onPin)
-                } else {
-                    GlassToolbarButton(icon: "chevron.right.2", help: "Fold the toolbar", action: fold.onUnpin)
-                }
-            }
-        }
-        .padding(.horizontal, metrics.horizontalPadding)
-        .padding(.vertical, metrics.verticalPadding)
-        .fixedSize()
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { openWidth = $0 }
-        .opacity(isOpen ? 1 : 0)
-        .allowsHitTesting(isOpen)
-        .proximityField(isEnabled: magnifies)
-        // Folded, the panel is a circle on the trailing end and the items run
-        // off its leading edge. The clip box is the panel's width with
-        // vertical headroom so magnified icons can still overflow the panel.
-        .frame(width: isOpen ? nil : height, height: height, alignment: .trailing)
-        .frame(height: height * 2)
-        .clipped()
-        .background {
-            Color.clear
-                .frame(height: height)
-                .pageFlowLiquidGlassPanel(GlassStyle.toolbar.with(cornerRadius: cornerRadius))
-        }
-        .overlay(alignment: .trailing) {
-            if let fold {
-                sphere(diameter: height, isOpen: isOpen, open: fold.onPin)
-            }
-        }
-        .frame(height: height)
-        .preference(key: FloatingToolbarWidthPreferenceKey.self, value: openWidth)
-        .animation(DesignTokens.toolbarFoldAnimation(reduceMotion: reduceMotion), value: isOpen)
-    }
-
-    private func sphere(diameter: CGFloat, isOpen: Bool, open: @escaping () -> Void) -> some View {
-        Button(action: open) {
-            Image(systemName: "ellipsis")
-                .font(.system(size: metrics.iconSize, weight: .bold))
-                .frame(width: diameter, height: diameter)
-                .contentShape(Circle())
-                .foregroundStyle(.primary)
-        }
-        .buttonStyle(.plain)
-        .pageFlowClickCursor()
-        .opacity(isOpen ? 0 : 1)
-        .allowsHitTesting(!isOpen)
-        .accessibilityHidden(isOpen)
-        .accessibilityLabel("Show Toolbar")
-        .toolbarTooltip("Show the toolbar", enabled: showsTooltips)
+        HStack(spacing: DesignTokens.spacingXS) { content }
+            .padding(.horizontal, metrics.horizontalPadding)
+            .fixedSize()
+            .frame(height: metrics.containerHeight)
     }
 }
 
@@ -151,21 +92,33 @@ private struct ToolbarFoldEffect: ViewModifier {
 struct GlassToolbarLabel: View {
     let icon: String
     var interactive: Bool = true
+    /// A toggle that is on draws a filled background, like a standard toolbar.
+    var isOn: Bool = false
 
     @State private var settingsManager = SettingsManager.shared
+    @State private var isHovering = false
 
     private var metrics: SettingsManager.ToolbarMetrics {
         SettingsManager.toolbarMetrics(for: settingsManager.toolbarScale)
     }
 
+    private var backgroundOpacity: Double {
+        if isOn { return 0.14 }
+        return isHovering && interactive ? 0.07 : 0
+    }
+
     var body: some View {
         Image(systemName: icon)
-            .font(.system(size: metrics.iconSize, weight: .medium))
+            .font(.system(size: metrics.iconSize, weight: .regular))
             .frame(width: metrics.buttonSize, height: metrics.buttonSize)
-            .contentShape(RoundedRectangle(cornerRadius: DesignTokens.spacingSM))
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.primary.opacity(backgroundOpacity))
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 6))
             .foregroundStyle(.primary)
             .opacity(interactive ? 1 : DesignTokens.disabledControlOpacity)
-            .proximityMagnified()
+            .onHover { isHovering = $0 }
     }
 }
 
@@ -187,7 +140,7 @@ struct GlassToolbarButton: View {
 
     var body: some View {
         Button(action: action) {
-            GlassToolbarLabel(icon: icon, interactive: !disabled)
+            GlassToolbarLabel(icon: icon, interactive: !disabled, isOn: isOn == true)
         }
         .buttonStyle(.plain)
         .pageFlowClickCursor()
@@ -216,12 +169,36 @@ extension View {
     }
 }
 
-/// The zoom cluster every content toolbar shares, in one order: Zoom Out,
-/// the "1" button, Zoom In and, where the content fits to the window, Zoom
-/// to Fit. Only the "1" button's meaning differs by content type (PDF and
-/// Markdown: actual size; EPUB: reflow to fit), so the caller names it.
+/// A document type's toolbar: the buttons the reader chose in Settings, in
+/// their order, less the ones this document type does not have. A thin line
+/// separates one group of buttons from the next.
 @MainActor
-struct ZoomToolbarGroup: View {
+struct CustomizableToolbar<Item: View>: View {
+    let kind: ToolbarDocumentKind
+    /// The control for one button. It is asked only for this kind's buttons.
+    @ViewBuilder var item: (ToolbarItemID) -> Item
+
+    @State private var settingsManager = SettingsManager.shared
+
+    var body: some View {
+        let items = settingsManager.toolbarLayout.items(for: kind)
+        GlassToolbarShell {
+            ForEach(Array(items.enumerated()), id: \.element) { index, id in
+                if index > 0, items[index - 1].group != id.group {
+                    Divider().frame(height: 16)
+                }
+                item(id)
+            }
+        }
+    }
+}
+
+/// One of the four zoom buttons every content toolbar shares: Zoom Out, the
+/// "1" button, Zoom In and Zoom to Fit. Only the "1" button's meaning differs
+/// by content type (PDF and Markdown: actual size; EPUB: reflow to fit), so
+/// the caller names it.
+@MainActor
+struct ZoomToolbarButton: View {
     /// The "1" button.
     struct Reset {
         var label = "Actual Size"
@@ -243,21 +220,27 @@ struct ZoomToolbarGroup: View {
         var action: () -> Void
     }
 
+    /// `.zoomOut`, `.actualSize`, `.zoomIn` or `.zoomToFit`.
+    let item: ToolbarItemID
     var canZoomOut: Bool
     var canZoomIn: Bool
     var onZoomOut: () -> Void
     var onZoomIn: () -> Void
     var reset: Reset
-    var fit: Fit?
+    var fit: Fit
 
     var body: some View {
-        GlassToolbarButton(icon: "minus.magnifyingglass", help: "Zoom out", action: onZoomOut,
-                           disabled: !canZoomOut, label: "Zoom Out")
-        GlassToolbarButton(icon: "1.magnifyingglass", help: reset.help, action: reset.action,
-                           disabled: reset.disabled, label: reset.label, isOn: reset.isOn)
-        GlassToolbarButton(icon: "plus.magnifyingglass", help: "Zoom in", action: onZoomIn,
-                           disabled: !canZoomIn, label: "Zoom In")
-        if let fit {
+        switch item {
+        case .zoomOut:
+            GlassToolbarButton(icon: "minus.magnifyingglass", help: "Zoom out", action: onZoomOut,
+                               disabled: !canZoomOut, label: "Zoom Out")
+        case .actualSize:
+            GlassToolbarButton(icon: "1.magnifyingglass", help: reset.help, action: reset.action,
+                               disabled: reset.disabled, label: reset.label, isOn: reset.isOn)
+        case .zoomIn:
+            GlassToolbarButton(icon: "plus.magnifyingglass", help: "Zoom in", action: onZoomIn,
+                               disabled: !canZoomIn, label: "Zoom In")
+        case .zoomToFit:
             GlassToolbarButton(
                 icon: fit.isFitted
                     ? "arrow.down.forward.and.arrow.up.backward.circle.fill"
@@ -268,18 +251,17 @@ struct ZoomToolbarGroup: View {
                 label: fit.label,
                 isOn: fit.isFitted
             )
+        default:
+            EmptyView()
         }
     }
 }
 
-/// The sidebar toggle and Find, which every content toolbar puts together
-/// after the zoom cluster.
+/// The sidebar toggle every content toolbar shares.
 @MainActor
-struct SidebarFindToolbarGroup: View {
+struct SidebarToolbarButton: View {
     @Binding var showingSidebar: Bool
     var canToggleSidebar = true
-    var canFind: Bool
-    var onFind: () -> Void
 
     var body: some View {
         GlassToolbarButton(
@@ -294,7 +276,33 @@ struct SidebarFindToolbarGroup: View {
             label: "Sidebar",
             isOn: showingSidebar
         )
-        GlassToolbarButton(icon: "magnifyingglass", help: "Find", action: onFind, disabled: !canFind, label: "Find")
+    }
+}
+
+/// Read Aloud for a PDF or a book, and while it reads, Pause or Resume.
+@MainActor
+struct ReadAloudToolbarButtons: View {
+    var reader: EPUBReadAloud
+    var isAvailable: Bool
+    var toggle: () -> Void
+
+    var body: some View {
+        GlassToolbarButton(
+            icon: reader.isActive ? "speaker.slash" : reader.usesNarration ? "headphones" : "speaker.wave.2",
+            help: reader.isActive ? "Stop \(reader.helpNoun)" : reader.startHelp,
+            action: toggle,
+            disabled: !isAvailable,
+            label: reader.isActive ? reader.stopTitle : reader.usesNarration ? reader.startTitle : "Read Aloud",
+            isOn: reader.isActive
+        )
+        if reader.isActive {
+            GlassToolbarButton(
+                icon: reader.state == .paused ? "play" : "pause",
+                help: "\(reader.state == .paused ? "Resume" : "Pause") \(reader.helpNoun)",
+                action: reader.togglePause,
+                label: reader.state == .paused ? reader.resumeTitle : reader.pauseTitle
+            )
+        }
     }
 }
 

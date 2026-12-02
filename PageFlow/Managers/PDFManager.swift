@@ -109,6 +109,12 @@ final class PDFManager {
     /// the view made in the next one.
     @ObservationIgnored private(set) var awaitsNewView = false
     @ObservationIgnored private var releasedView: (destination: (() -> PDFDestination?)?, owner: ObjectIdentifier?, selection: (() -> PDFSelection?)?)?
+    /// Read Aloud for this PDF. Made at first use, so a PDF never read aloud has none.
+    @ObservationIgnored private(set) lazy var readAloud: PDFReadAloud = {
+        let readAloud = PDFReadAloud()
+        readAloud.pdfManager = self
+        return readAloud
+    }()
     /// Reads the live `PDFView`'s text selection. Set alongside `liveDestinationProvider`.
     @ObservationIgnored var liveSelectionProvider: (() -> PDFSelection?)?
     /// The text selected in a view torn down, selected again by the view that
@@ -398,6 +404,7 @@ final class PDFManager {
     }
 
     private func finalizeDocumentLoad(_ pdfDocument: PDFDocument, url: URL, access: PDFFileAccess) {
+        readAloud.stop()
         markdownExportJob.cancel()
         clearUndoHistory()
         clearNavigationHistory()
@@ -413,6 +420,7 @@ final class PDFManager {
     }
 
     func closeDocument() {
+        readAloud.stop()
         suppressesNavigationRail = false
         markdownExportJob.cancel()
         finishPendingWrites()
@@ -668,9 +676,13 @@ final class PDFManager {
 
     /// Begins a manual command, including native input accepted by the view.
     func beginManualZoom() {
-        suppressesNavigationRail = false
-        isAutoScaling = false
-        pendingFit = nil
+        // Write only what changes. This runs for a pinch and for scroll-zoom,
+        // and every write to an observed property redraws the window, even
+        // when the value is the same. A redraw in the middle of a pinch pushes
+        // the stored scale back into the page and the pinch loses its progress.
+        if suppressesNavigationRail { suppressesNavigationRail = false }
+        if isAutoScaling { isAutoScaling = false }
+        if pendingFit != nil { pendingFit = nil }
     }
 
     func setAutoScaling(_ enabled: Bool) {

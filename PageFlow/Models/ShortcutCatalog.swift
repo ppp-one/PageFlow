@@ -149,11 +149,11 @@ enum ShortcutCatalog {
         // ⌃⌘T: ⇧⌘T went to Reopen Closed Tab, and ⌥⌘T is Table in a note.
         ShortcutAction(id: "toggleToolbar", title: "Toggle Toolbar", category: .view, defaultShortcut: ShortcutModel(key: "t", control: true)),
         ShortcutAction(id: "togglePageIndicator", title: "Toggle Page Number", category: .view, defaultShortcut: ShortcutModel(key: "p", shift: true)),
-        // A book's Read Aloud (View ▸ Start Speaking, Pause Speaking).
+        // Read Aloud for a PDF or a book (View ▸ Start Speaking, Pause Speaking).
         ShortcutAction(id: "readAloud", title: "Start or Stop Speaking", category: .view,
-                       defaultShortcut: ShortcutModel(key: "r", option: true), scope: .epub),
+                       defaultShortcut: ShortcutModel(key: "r", option: true), scope: .pages),
         ShortcutAction(id: "pauseReadAloud", title: "Pause or Resume Speaking", category: .view,
-                       defaultShortcut: ShortcutModel(key: "p", option: true), scope: .epub),
+                       defaultShortcut: ShortcutModel(key: "p", option: true), scope: .pages),
 
         ShortcutAction(id: "markdown.toggleFold", title: "Toggle Section", category: .view,
                        defaultShortcut: ShortcutModel(key: "↩", option: true), scope: .markdown, editorCommand: .toggleFold),

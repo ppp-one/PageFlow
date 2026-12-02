@@ -7,7 +7,7 @@
 
 import Foundation
 
-extension URL {
+nonisolated extension URL {
     var pageFlowCanonicalDocumentURL: URL {
         guard isFileURL else { return self }
         return standardizedFileURL.resolvingSymlinksInPath()

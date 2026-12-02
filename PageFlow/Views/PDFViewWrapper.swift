@@ -8,6 +8,7 @@
 import SwiftUI
 import PDFKit
 import AppKit
+import os.log
 
 fileprivate struct SearchHighlightSignature: Equatable {
     let documentID: ObjectIdentifier?
@@ -80,6 +81,14 @@ struct PDFViewWrapper: NSViewRepresentable {
 
         pdfView.onAnnotationDeselect = { [weak annotationManager] in
             annotationManager?.selectedAnnotation = nil
+        }
+
+        commentManager.onEditingEnded = { [weak pdfView] in
+            // A turn later: the note editor is still the first responder now.
+            DispatchQueue.main.async {
+                guard let pdfView, let window = pdfView.window, !pdfView.isHiddenOrHasHiddenAncestor else { return }
+                window.makeFirstResponder(pdfView)
+            }
         }
 
         pdfView.onAnnotationRemove = { [weak pdfView, weak annotationManager, weak commentManager] annotation in
@@ -166,6 +175,10 @@ struct PDFViewWrapper: NSViewRepresentable {
         }
         pdfManager.liveDestinationProviderOwner = ObjectIdentifier(context.coordinator)
         pdfManager.liveSelectionProvider = { [weak pdfView] in pdfView?.currentSelection }
+        pdfManager.readAloud.onSpoken = { [weak pdfView, weak coordinator = context.coordinator] spoken in
+            guard let pdfView, let coordinator else { return }
+            coordinator.showSpoken(spoken, in: pdfView)
+        }
 
         annotationManager.configure(
             pdfManager: pdfManager,
@@ -266,10 +279,11 @@ struct PDFViewWrapper: NSViewRepresentable {
         if searchManager.hasResults {
             let highlightSignature = SearchHighlightSignature(pdfView: pdfView, searchManager: searchManager)
             if coord.lastAppliedSearchHighlightSignature != highlightSignature {
-                pdfView.highlightedSelections = searchManager.highlightedSelections(
+                coord.searchSelections = searchManager.highlightedSelections(
                     currentColor: DesignTokens.searchCurrentResult,
                     othersColor: DesignTokens.searchOtherResults
                 )
+                coord.applyHighlights(to: pdfView)
                 coord.lastAppliedSearchHighlightSignature = highlightSignature
                 coord.searchHighlightsAreClear = false
             }
@@ -292,7 +306,8 @@ struct PDFViewWrapper: NSViewRepresentable {
             context.coordinator.lastAppliedSearchHighlightSignature = nil
 
             if !context.coordinator.searchHighlightsAreClear {
-                pdfView.highlightedSelections = nil
+                context.coordinator.searchSelections = []
+                context.coordinator.applyHighlights(to: pdfView)
                 pdfView.setCurrentSelection(nil, animate: false)
                 context.coordinator.searchHighlightsAreClear = true
             }
@@ -417,6 +432,10 @@ struct PDFViewWrapper: NSViewRepresentable {
         var lastSearchResultCount: Int = 0
         fileprivate var lastAppliedSearchHighlightSignature: SearchHighlightSignature?
         var searchHighlightsAreClear = true
+        /// What the page paints over its text: the Find matches, and the
+        /// words Read Aloud is on. They share `PDFView.highlightedSelections`.
+        var searchSelections: [PDFSelection] = []
+        private var spokenSelections: [PDFSelection] = []
         private var zoomQualityRestore: DispatchWorkItem?
         private var deferredProjectionGeneration: UInt64 = 0
         private var isDismantled = false
@@ -425,6 +444,47 @@ struct PDFViewWrapper: NSViewRepresentable {
             let generation: UInt64
             let intentRevision: UInt64
             let documentID: ObjectIdentifier?
+        }
+
+        func applyHighlights(to pdfView: PDFView) {
+            let all = searchSelections + spokenSelections
+            pdfView.highlightedSelections = all.isEmpty ? nil : all
+        }
+
+        /// Paints the sentence and the word Read Aloud is on, and keeps them
+        /// in view until the reader scrolls away from them.
+        func showSpoken(_ spoken: PDFReadAloud.Spoken?, in pdfView: PDFView) {
+            spokenSelections = []
+            if let spoken {
+                spoken.sentence.color = DesignTokens.epubSpokenSentence
+                spoken.word?.color = DesignTokens.epubSpokenWord
+                spokenSelections = [spoken.sentence] + (spoken.word.map { [$0] } ?? [])
+            }
+            applyHighlights(to: pdfView)
+            guard let spoken, isLiveView(pdfView) else { return }
+
+            func place() -> Int {
+                let origin = pdfView.documentView?.visibleRect.origin ?? .zero
+                return Int(origin.y.rounded()) &+ Int(origin.x.rounded()) &* 7919 &+ pdfManager.currentPageIndex &* 10_000_019
+            }
+            let visible = pdfView.bounds
+            let sentence = pdfView.convert(spoken.sentence.bounds(for: spoken.page), from: spoken.page)
+            let inView: Bool
+            if let word = spoken.word {
+                inView = visible.contains(pdfView.convert(word.bounds(for: spoken.page), from: spoken.page))
+            } else {
+                inView = visible.intersects(sentence)
+            }
+            let reader = pdfManager.readAloud.reader
+            guard reader.pageFollow.shouldFollow(inView: inView, at: place()) else { return }
+            invalidateDeferredProjection()
+            // The voice chose the place: a restore still waiting can't land after it.
+            if pdfManager.pendingScrollRestore != nil { pdfManager.pendingScrollRestore = nil }
+            // The whole sentence when the window has room for it, so the view
+            // moves once a sentence and not once a line.
+            let fits = sentence.height <= visible.height && sentence.width <= visible.width
+            pdfView.go(to: fits ? spoken.sentence : (spoken.word ?? spoken.sentence))
+            reader.pageFollow.followed(to: place())
         }
 
         func invalidateDeferredProjection(dismantled: Bool = false) {
@@ -476,7 +536,9 @@ struct PDFViewWrapper: NSViewRepresentable {
             // scroll-wheel monitor. Without this they outlive the view and keep firing
             // for the life of the window. Idempotent with `dismantleNSView`.
             NotificationCenter.default.removeObserver(self)
-            removeScrollMonitor()
+            // Inline, not `removeScrollMonitor()`: Swift 6.1 rejects a call to a
+            // main-actor method from a nonisolated deinit.
+            if let monitor = scrollMonitor { NSEvent.removeMonitor(monitor) }
         }
 
         /// Reconciles event monitors and keyboard focus along two axes:
@@ -526,12 +588,12 @@ struct PDFViewWrapper: NSViewRepresentable {
         func setupScrollMonitor(for pdfView: StablePDFView) {
             guard scrollMonitor == nil else { return }
             scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .magnify]) { [weak self, weak pdfView] event in
-                guard let self = self,
-                      let pdfView = pdfView,
-                      let eventWindow = event.window,
-                      eventWindow === pdfView.window else {
-                    return event
-                }
+                guard let self = self, let pdfView = pdfView else { return event }
+                // A pinch that arrives without a window still belongs to this
+                // view when its window is the key window; the pointer check
+                // that follows decides whether it is over the page.
+                let eventWindow = event.window ?? (event.type == .magnify ? NSApp.keyWindow : nil)
+                guard let eventWindow, eventWindow === pdfView.window else { return event }
 
                 return self.handleZoomScroll(event: event, pdfView: pdfView)
             }
@@ -741,7 +803,13 @@ struct PDFViewWrapper: NSViewRepresentable {
         }
 
         func processMagnification(event: NSEvent, pdfView: StablePDFView) -> Bool {
-            guard ownsUserInput(in: pdfView), event.type == .magnify else { return false }
+            guard event.type == .magnify else { return false }
+            guard ownsUserInput(in: pdfView) else {
+                if event.phase == .began {
+                    Logger(subsystem: "com.pageflow", category: "Zoom").notice("pinch began: view does not own input (dismantled \(self.isDismantled), projecting \(self.isProjecting), displayed \(String(describing: self.lastDisplayed)))")
+                }
+                return false
+            }
             return pdfView.beginUserMagnification(with: event)
         }
 

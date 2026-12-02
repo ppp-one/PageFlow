@@ -210,6 +210,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         QAReplay.startIfRequested()
         RecoveryQA.startIfRequested(delegate: self, recoveryTask: recoveryRestoreTask)
         #endif
+        #if LOCAL_SNAPSHOT
+        LocalSnapshot.startIfRequested()
+        #endif
     }
 
     private func restoreUnsavedMarkdownCopies() {

@@ -75,8 +75,8 @@ struct DesignTokens {
     static let floatingToolbarPadding: CGFloat = 16
     static let floatingToolbarCornerRadius: CGFloat = 14
     static let collapsedToolbarSize: CGFloat = 28
-    static let toolbarButtonSize: CGFloat = 20
-    static let toolbarIconSize: CGFloat = 10
+    static let toolbarButtonSize: CGFloat = 28
+    static let toolbarIconSize: CGFloat = 14
     static let floatingToolbarBase = Color(red: 0.196, green: 0.196, blue: 0.196)
 
     // MARK: - Liquid Glass
@@ -192,6 +192,8 @@ struct DesignTokens {
         return NSColor(srgbRed: gray, green: gray, blue: gray, alpha: alpha)
     }()
     static let commentSidebarWidth: CGFloat = 200
+    /// The PDF notes list, fixed beside the page.
+    static let notesPanelWidth: CGFloat = 280
     static let commentTailSize: CGFloat = 8
     static let commentDefaultRectWidth: CGFloat = 140
     static let commentDefaultRectHeight: CGFloat = 32

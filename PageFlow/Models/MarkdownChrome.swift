@@ -86,10 +86,6 @@ enum MarkdownFormatCommand: String, CaseIterable, Identifiable, Sendable {
     /// In a table cell these align the cell's column instead of its lines.
     var alignsTableColumn: Bool { self == .alignLeft || self == .alignCenter || self == .alignRight }
 
-    /// The window toolbar's set (the reference editor's host toolbar, doc 24 §6.12):
-    /// Table and Checklist; the marks live on the selection bar.
-    static let toolbar: [MarkdownFormatCommand] = [.table, .checklist]
-
     /// The toolbar's Insert ▾ rows, in the reference editor's order.
     static let insertMenu: [MarkdownFormatCommand] = [.bulletedList, .checklist, .codeBlock, .divider, .heading, .heading2,
                                                       .heading3, .numberedList, .quote]
@@ -158,16 +154,16 @@ enum MarkdownFormatCommand: String, CaseIterable, Identifiable, Sendable {
     }
 
     /// Shared marks have one Settings row for all document formats.
-    var shortcutID: String { ShortcutCatalog.canonicalID(for: "format.\(rawValue)") }
+    @MainActor var shortcutID: String { ShortcutCatalog.canonicalID(for: "format.\(rawValue)") }
 
     /// The key the Format menu shows and the editor answers, if any.
-    var menuShortcut: ShortcutModel? {
+    @MainActor var menuShortcut: ShortcutModel? {
         let shortcut = ShortcutModel.currentForMarkdown(for: shortcutID)
         return shortcut.isNone ? nil : shortcut
     }
 
     /// Hover-help / accessibility text, with the shortcut that triggers it.
-    var help: String {
+    @MainActor var help: String {
         guard let label = menuShortcut?.displayString else { return title }
         return "\(title) (\(label))"
     }

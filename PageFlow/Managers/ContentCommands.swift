@@ -159,6 +159,7 @@ struct PDFTabCommands: ContentCommands {
 
     var canShowGoToDialog: Bool { pdf.hasDocument }
 
+    var commentsTitle: String { "Highlights & Notes" }
     var isShowingComments: Bool { session.uiState.showingComments }
     var canToggleComments: Bool { pdf.hasDocument }
     func toggleComments() { session.uiState.showingComments.toggle() }

@@ -36,6 +36,13 @@ protocol EPUBSpeechEngine: AnyObject {
 @MainActor
 protocol EPUBSpeechSynthesizing: EPUBSpeechEngine {
     func speak(_ text: String, language: String?)
+    /// The sentence `speak` gets next. A voice that needs time to make its
+    /// sound (a voice model) starts on it now.
+    func prepare(_ text: String, language: String?)
+}
+
+extension EPUBSpeechSynthesizing {
+    func prepare(_ text: String, language: String?) {}
 }
 
 /// The words Read Aloud is on, in chapter offsets: the sentence, and the
@@ -65,7 +72,7 @@ final class EPUBReadAloud {
     @ObservationIgnored private(set) var layoutMoves = 0
 
     /// Made at the first start, so a book never read aloud has no engine.
-    @ObservationIgnored var makeSynthesizer: () -> any EPUBSpeechSynthesizing = { EPUBSystemSpeech() }
+    @ObservationIgnored var makeSynthesizer: () -> any EPUBSpeechSynthesizing = { ReadAloudSpeech() }
     /// Made at the first recorded clip, so only a narrated book has one.
     @ObservationIgnored var makeNarrator: () -> any EPUBNarrationPlaying = {
         EPUBNarrationPlayer { _, _ in throw CocoaError(.fileNoSuchFile) }
@@ -85,6 +92,8 @@ final class EPUBReadAloud {
     @ObservationIgnored var onSpokenMove: (EPUBSpokenRange) -> Void = { _ in }
     /// Whether the book's pages keep the voice in view (the book's, not a surface's).
     @ObservationIgnored var pageFollow = EPUBReadAloudFollow()
+    /// Silence after a spoken sentence, in seconds (Settings). Not after a recorded clip.
+    @ObservationIgnored var sentencePause: () -> TimeInterval = { SettingsManager.shared.readAloudSentencePause }
 
     /// The book carries its own narration, so the controls say so.
     /// The chapters with a recording of their own.
@@ -135,6 +144,9 @@ final class EPUBReadAloud {
     /// Whichever of the two sounded last.
     @ObservationIgnored private var sounding: (any EPUBSpeechEngine)?
     @ObservationIgnored private var loaded: SpokenChapter?
+    /// The language of the last chapter whose language was plain. A chapter
+    /// with too few words to tell (a page of figure labels) is read in it.
+    @ObservationIgnored private var lastLanguage: String?
     @ObservationIgnored private var limit: EPUBTextPosition?
     /// The next sentence, reached while paused: spoken on Resume.
     @ObservationIgnored private var held: EPUBTextPosition?
@@ -192,6 +204,7 @@ final class EPUBReadAloud {
         synthesizer?.stop()
         narrator?.stop()
         loaded = nil
+        lastLanguage = nil
         limit = nil
         held = nil
         heldClip = nil
@@ -244,6 +257,15 @@ final class EPUBReadAloud {
                 playing = nil
                 sounding = synthesizer
                 synthesizer.speak(Self.speech(chapter.text.substring(with: sentence)), language: chapter.language)
+                // The sentence after this one, cut at the same limit, so the words match what `speak` gets then.
+                if var next = Self.sentence(in: chapter.text, from: NSMaxRange(sentence)) {
+                    if let limit, limit.chapter == position.chapter {
+                        next.length = max(0, min(next.length, limit.offset - next.location))
+                    }
+                    if next.length > 0 {
+                        synthesizer.prepare(Self.speech(chapter.text.substring(with: next)), language: chapter.language)
+                    }
+                }
                 return
             }
             position = EPUBTextPosition(chapter: position.chapter + 1, offset: 0)
@@ -324,7 +346,9 @@ final class EPUBReadAloud {
         let text = string as NSString
         // A stopped session's late load must not replace the current chapter.
         guard session == self.session else { return nil }
-        let loaded = SpokenChapter(chapter: chapter, text: text, language: Self.language(of: text), clips: clips)
+        let language = Self.language(of: text) ?? lastLanguage
+        lastLanguage = language
+        let loaded = SpokenChapter(chapter: chapter, text: text, language: language, clips: clips)
         self.loaded = loaded
         return loaded
     }
@@ -343,7 +367,11 @@ final class EPUBReadAloud {
             if let playing { return playClip(playing.index + 1) }
             let next = EPUBTextPosition(chapter: spoken.chapter, offset: NSMaxRange(spoken.sentence))
             let session = session
-            Task { await speakSentence(from: next, session: session) }
+            let pause = sentencePause()
+            Task {
+                if pause > 0 { try? await Task.sleep(for: .seconds(pause)) }
+                await speakSentence(from: next, session: session)
+            }
         }
     }
 
@@ -375,7 +403,8 @@ final class EPUBReadAloud {
         var sentence = rest
         text.enumerateSubstrings(in: rest, options: [.bySentences, .substringNotRequired]) { _, range, _, stop in
             sentence = range
-            stop.pointee = true
+            // "Dr." is not a sentence: the next one belongs to it.
+            if !endsWithAbbreviation(text, range) { stop.pointee = true }
         }
         sentence = NSRange(location: start, length: NSMaxRange(sentence) - start)
         if sentence.length > maxSentenceLength {
@@ -389,17 +418,61 @@ final class EPUBReadAloud {
         return sentence.length > 0 ? sentence : nil
     }
 
+    /// Words with a full stop that do not end a sentence, where the next
+    /// word often has a capital letter and looks like a new sentence.
+    private static let abbreviations: Set<String> = [
+        "Dr", "Mr", "Mrs", "Ms", "Prof", "St", "Sr", "Jr", "Mt", "Fig", "Figs", "Eq", "Eqs", "No", "Nos", "Vol",
+        "Ch", "Sec", "pp", "vs", "cf", "Inc", "Ltd", "Co", "e.g", "i.e",
+    ]
+
+    /// Whether a sentence the system found ends in an abbreviation or a
+    /// single initial ("J. Smith"), so it runs on.
+    static func endsWithAbbreviation(_ text: NSString, _ range: NSRange) -> Bool {
+        let sentence = text.substring(with: range).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard sentence.hasSuffix(".") else { return false }
+        let word = sentence.dropLast().split(whereSeparator: { $0.isWhitespace || $0 == "(" }).last.map(String.init) ?? ""
+        if word.count == 1, word.first?.isUppercase == true { return true }
+        return abbreviations.contains(word)
+    }
+
     /// The words the voice gets: images become spaces, so its word offsets
     /// stay the chapter's.
     static func speech(_ text: String) -> String {
         text.replacingOccurrences(of: "\u{FFFC}", with: " ")
     }
 
-    /// The chapter's main language, from its opening.
+    /// How much of a chapter is looked at for its language.
+    private static let languageSampleLength = 2_000
+    /// A language the system is less sure of than this is not taken.
+    static let languageConfidence = 0.5
+    /// A line with this many words counts as prose.
+    private static let proseWords = 6
+
+    /// The chapter's main language, or nil when its words do not tell.
+    ///
+    /// Figure labels, table cells and a list of references look like any
+    /// language to the system: a page of an English paper that opens with a
+    /// figure's labels came out as Swedish. So the chapter's opening is
+    /// judged twice, as it is and its prose alone (the lines with several
+    /// words), and the surer answer counts, when it is sure enough. A nil
+    /// leaves the voice as it was (`lastLanguage`, the reader's choice).
     static func language(of text: NSString) -> String? {
-        let recognizer = NLLanguageRecognizer()
-        recognizer.processString(text.substring(with: NSRange(location: 0, length: min(text.length, 2_000))))
-        return recognizer.dominantLanguage?.rawValue
+        let opening = text.substring(with: NSRange(location: 0, length: min(text.length, languageSampleLength)))
+        var prose = ""
+        text.enumerateSubstrings(in: NSRange(location: 0, length: text.length), options: .byLines) { line, _, _, stop in
+            guard let line, line.split(whereSeparator: \.isWhitespace).count >= proseWords else { return }
+            prose += line + "\n"
+            if prose.utf16.count >= languageSampleLength { stop.pointee = true }
+        }
+        func guess(_ sample: String) -> (language: String, confidence: Double)? {
+            guard !sample.isEmpty else { return nil }
+            let recognizer = NLLanguageRecognizer()
+            recognizer.processString(sample)
+            return recognizer.languageHypotheses(withMaximum: 1).first.map { ($0.key.rawValue, $0.value) }
+        }
+        guard let best = [guess(opening), guess(prose)].compactMap({ $0 }).max(by: { $0.confidence < $1.confidence }),
+              best.confidence >= languageConfidence else { return nil }
+        return best.language
     }
 
     // MARK: - Following
@@ -462,11 +535,11 @@ struct EPUBReadAloudFollow {
     }
 }
 
-/// The system voice. The reader's Spoken Content voice and rate are used,
-/// unless the book is in a language that voice doesn't speak; then the best
-/// installed voice for the book's language reads at the default rate.
+/// The Mac's own voice. Which one: `ReadAloudVoice`.
 final class EPUBSystemSpeech: NSObject, EPUBSpeechSynthesizing, AVSpeechSynthesizerDelegate {
     var onEvent: ((EPUBSpeechEvent) -> Void)?
+    /// 0 is silent: the voice runs and reports its words without sound, for a test.
+    var volume: Float = 1
     private let synthesizer = AVSpeechSynthesizer()
     /// Held so a finished utterance's address is never reused by the next.
     private var current: AVSpeechUtterance?
@@ -478,11 +551,15 @@ final class EPUBSystemSpeech: NSObject, EPUBSpeechSynthesizing, AVSpeechSynthesi
 
     func speak(_ text: String, language: String?) {
         let utterance = AVSpeechUtterance(string: text)
-        if let voice = Self.voice(for: language, readerLanguage: Self.readerVoiceLanguage) {
+        let speed = SettingsManager.shared.readAloudSpeed
+        if let voice = ReadAloudVoice.voice(for: language) {
             utterance.voice = voice
-        } else {
+        } else if speed == 1 {
+            // macOS's own choice of voice, at the reader's own Spoken Content rate.
             utterance.prefersAssistiveTechnologySettings = true
         }
+        if speed != 1 { utterance.rate = ReadAloudVoice.macRate(forSpeed: speed) }
+        utterance.volume = volume
         current = utterance
         synthesizer.speak(utterance)
     }
@@ -493,21 +570,6 @@ final class EPUBSystemSpeech: NSObject, EPUBSpeechSynthesizing, AVSpeechSynthesi
     func stop() {
         current = nil
         synthesizer.stopSpeaking(at: .immediate)
-    }
-
-    /// The language of the reader's Spoken Content voice. Only the older
-    /// synthesizer reports that voice; AVFoundation has no call for it.
-    static var readerVoiceLanguage: String? {
-        NSSpeechSynthesizer.attributes(forVoice: NSSpeechSynthesizer.defaultVoice)[.localeIdentifier] as? String
-    }
-
-    /// A voice for the book's language, or nil for the reader's own voice.
-    static func voice(for language: String?, readerLanguage: String?) -> AVSpeechSynthesisVoice? {
-        func base(_ code: String) -> Substring { code.split(whereSeparator: { $0 == "-" || $0 == "_" }).first ?? "" }
-        guard let language, base(language) != base(readerLanguage ?? "") else { return nil }
-        return AVSpeechSynthesisVoice.speechVoices()
-            .filter { base($0.language) == base(language) }
-            .max { $0.quality.rawValue < $1.quality.rawValue }
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, willSpeakRangeOfSpeechString range: NSRange,
@@ -525,5 +587,134 @@ final class EPUBSystemSpeech: NSObject, EPUBSpeechSynthesizing, AVSpeechSynthesi
     private func deliver(_ event: EPUBSpeechEvent, for utterance: ObjectIdentifier) {
         guard let current, utterance == ObjectIdentifier(current) else { return }
         onEvent?(event)
+    }
+}
+
+/// Which voice Read Aloud uses.
+///
+/// The reader's choice in Settings, when it speaks the text's language.
+/// Otherwise a voice model the reader added, when one speaks that language
+/// (`modelVoice`). Otherwise the best of the Mac's voices installed for it:
+/// Premium before Enhanced before the basic ones. Among equals, the Mac's
+/// system voice, then the reader's own region (British before American for
+/// en-GB).
+///
+/// A Siri voice is never among them. macOS keeps Siri voices to itself and
+/// tells an app that the system voice is a basic one.
+enum ReadAloudVoice {
+    /// The voices a reader can choose: real ones, no novelty voices (Bells, Bad News).
+    static var installed: [AVSpeechSynthesisVoice] {
+        AVSpeechSynthesisVoice.speechVoices().filter { !$0.voiceTraits.contains(.isNoveltyVoice) }
+    }
+
+    /// The Mac's system voice, as an app is told it.
+    static var systemVoiceIdentifier: String? { NSSpeechSynthesizer.defaultVoice.rawValue }
+
+    static func base(_ code: String) -> String {
+        String(code.split(whereSeparator: { $0 == "-" || $0 == "_" }).first ?? "").lowercased()
+    }
+
+    /// The voice for text in `language`, or nil to leave the choice to macOS.
+    static func voice(for language: String?) -> AVSpeechSynthesisVoice? {
+        voice(for: language, chosen: SettingsManager.shared.readAloudVoiceIdentifier, system: systemVoiceIdentifier,
+              preferredLanguages: Locale.preferredLanguages, installed: installed)
+    }
+
+    static func voice(for language: String?, chosen: String?, system: String?, preferredLanguages: [String],
+                      installed: [AVSpeechSynthesisVoice]) -> AVSpeechSynthesisVoice? {
+        // No language to go by: the reader's voice, whatever it speaks.
+        if language == nil, let chosen = installed.first(where: { $0.identifier == chosen }) { return chosen }
+        let systemVoice = installed.first { $0.identifier == system }
+        guard let target = (language ?? systemVoice?.language ?? preferredLanguages.first).map(base), !target.isEmpty else {
+            return nil
+        }
+        if let chosen = installed.first(where: { $0.identifier == chosen }), base(chosen.language) == target {
+            return chosen
+        }
+        let candidates = installed.filter { base($0.language) == target }
+        guard let best = candidates.map(\.quality.rawValue).max() else { return nil }
+        let top = candidates.filter { $0.quality.rawValue == best }
+        if let systemVoice, top.contains(where: { $0.identifier == systemVoice.identifier }) { return systemVoice }
+        // No voice better than the basic ones, and the system voice is for another language: macOS's own default.
+        guard best > AVSpeechSynthesisVoiceQuality.default.rawValue else { return nil }
+        func rank(_ voice: AVSpeechSynthesisVoice) -> Int {
+            preferredLanguages.firstIndex { $0.caseInsensitiveCompare(voice.language) == .orderedSame } ?? preferredLanguages.count
+        }
+        return top.min { (rank($0), $0.name) < (rank($1), $1.name) }
+    }
+
+    /// A Mac voice's `rate` (0...1, 0.5 its own pace) and how many times its
+    /// own pace it then speaks. Measured on macOS 15.5 with Samantha and
+    /// Daniel, which gave the same values: the rate is not a multiplier.
+    private static let macRates: [(speed: Double, rate: Float)] = [
+        (0.71, 0.20), (0.77, 0.25), (0.83, 0.30), (0.91, 0.40), (1.00, 0.50), (1.29, 0.55),
+        (1.59, 0.60), (1.83, 0.65), (2.11, 0.70), (2.49, 0.75), (2.80, 0.80),
+    ]
+
+    /// The `rate` at which a Mac voice speaks `speed` times its own pace.
+    static func macRate(forSpeed speed: Double) -> Float {
+        guard let first = macRates.first, let last = macRates.last else { return AVSpeechUtteranceDefaultSpeechRate }
+        if speed <= first.speed { return first.rate }
+        if speed >= last.speed { return last.rate }
+        for (low, high) in zip(macRates, macRates.dropFirst()) where speed <= high.speed {
+            let share = Float((speed - low.speed) / (high.speed - low.speed))
+            return low.rate + (high.rate - low.rate) * share
+        }
+        return last.rate
+    }
+
+    /// The voice model's voice for text in `language`, or nil for one of the Mac's voices.
+    static func modelVoice(for language: String?) -> (model: VoiceModel, voice: VoiceModel.Voice)? {
+        modelVoice(for: language, chosen: SettingsManager.shared.readAloudVoiceIdentifier,
+                   preferredLanguages: Locale.preferredLanguages, models: VoiceModelStore.shared.models)
+    }
+
+    static func modelVoice(for language: String?, chosen: String?, preferredLanguages: [String],
+                           models: [VoiceModel]) -> (model: VoiceModel, voice: VoiceModel.Voice)? {
+        let all = models.flatMap { model in model.voices.map { (model: model, voice: $0) } }
+        // No language to go by: the reader's voice, whatever it speaks.
+        if language == nil, let chosen {
+            if let choice = all.first(where: { $0.voice.id == chosen }) { return choice }
+            if installed.contains(where: { $0.identifier == chosen }) { return nil }
+        }
+        guard let target = (language ?? preferredLanguages.first).map(base), !target.isEmpty else { return nil }
+        if let chosen {
+            if let choice = all.first(where: { $0.voice.id == chosen }) {
+                if base(choice.voice.language) == target { return choice }
+            } else if !chosen.hasPrefix(VoiceModel.identifierPrefix),
+                      installed.contains(where: { $0.identifier == chosen && base($0.language) == target }) {
+                // The reader chose one of the Mac's voices for this language.
+                return nil
+            }
+        }
+        let candidates = all.filter { base($0.voice.language) == target }
+        func rank(_ choice: (model: VoiceModel, voice: VoiceModel.Voice)) -> (Int, Int, Int, String) {
+            let region = preferredLanguages.firstIndex { $0.caseInsensitiveCompare(choice.voice.language) == .orderedSame }
+                ?? preferredLanguages.count
+            let isDefault = VoiceModel.kokoroDefaults[choice.voice.language] == choice.voice.name
+            // The reader's region, then Kokoro before Piper, then the model's best voice.
+            return (region, choice.model.kind == .kokoro ? 0 : 1, isDefault ? 0 : 1, choice.voice.name)
+        }
+        return candidates.min { rank($0) < rank($1) }
+    }
+
+    /// "Emma — English (United Kingdom), female".
+    static func label(for voice: VoiceModel.Voice) -> String {
+        let region = Locale.current.localizedString(forIdentifier: voice.language) ?? voice.language
+        return "\(voice.name) — \(region)" + (voice.detail.isEmpty ? "" : ", \(voice.detail)")
+    }
+
+    /// "Jamie (Premium) — English (United Kingdom)".
+    static func label(for voice: AVSpeechSynthesisVoice) -> String {
+        var name = voice.name
+        if !name.contains("(") {
+            switch voice.quality {
+            case .premium: name += " (Premium)"
+            case .enhanced: name += " (Enhanced)"
+            default: break
+            }
+        }
+        let region = Locale.current.localizedString(forIdentifier: voice.language) ?? voice.language
+        return "\(name) — \(region)"
     }
 }

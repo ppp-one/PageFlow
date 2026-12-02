@@ -2,7 +2,8 @@
 //  CommentsSidebar.swift
 //  PageFlow
 //
-//  Right sidebar displaying PDF comment cards.
+//  The PDF notes list: a fixed column on the right with one card per
+//  highlight. Each card shows the highlighted text and its note.
 //
 
 import SwiftUI
@@ -10,30 +11,82 @@ import AppKit
 
 struct CommentsSidebar: View {
     @Bindable var commentManager: CommentManager
+    /// The document's name, for the heading of copied notes.
+    var documentTitle: String = "PDF"
+    /// Highlights the selected text and opens its note.
+    var onAddNote: () -> Void = {}
     let onClose: () -> Void
+    @State private var didCopy = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
+            if commentManager.canEdit {
+                Button(action: onAddNote) {
+                    Label("Add Note to Selected Text", systemImage: "square.and.pencil")
+                        .frame(maxWidth: .infinity)
+                }
+                .controlSize(.large)
+                .buttonStyle(.borderedProminent)
+                .padding(.horizontal, DesignTokens.spacingSM)
+                .padding(.bottom, DesignTokens.spacingSM)
+                .help("Select text in the page, then click here")
+            }
+            Divider()
             commentsList
         }
-        .frame(width: DesignTokens.commentSidebarWidth)
-        .pageFlowLiquidGlassPanel(.sidebar)
+        .frame(width: DesignTokens.notesPanelWidth)
+        .pageFlowSidebarSurface(docked: true)
     }
 
     // MARK: - Header
 
     private var header: some View {
-        HStack {
-            Text("Comments")
-                .font(.headline)
-                .foregroundStyle(.primary)
+        HStack(spacing: DesignTokens.spacingSM) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Highlights & Notes")
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                Text(countLabel)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             Spacer()
-            GlassSidebarCloseButton(label: "Close Comments", action: onClose)
+            Button(action: copyAll) {
+                Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .pageFlowClickCursor()
+            .disabled(commentManager.comments.isEmpty)
+            .help("Copy all highlights and notes as Markdown")
+            .accessibilityLabel("Copy All Notes")
+            GlassSidebarCloseButton(label: "Hide Highlights & Notes", action: onClose)
         }
         .padding(.leading, DesignTokens.spacingMD)
         .padding(.trailing, DesignTokens.spacingSM)
-        .padding(.top, DesignTokens.spacingSM)
+        .padding(.vertical, DesignTokens.spacingSM)
+    }
+
+    private var countLabel: String {
+        let count = commentManager.comments.count
+        let notes = commentManager.comments.filter { !$0.text.isEmpty }.count
+        if count == 0 { return "No highlights" }
+        return "\(count) highlight\(count == 1 ? "" : "s"), \(notes) with a note"
+    }
+
+    private func copyAll() {
+        let markdown = commentManager.notesMarkdown(title: documentTitle)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(markdown, forType: .string)
+        didCopy = true
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            didCopy = false
+        }
     }
 
     // MARK: - Comments List
@@ -66,41 +119,41 @@ struct CommentsSidebar: View {
                     }
                 }
                 .padding(.horizontal, DesignTokens.spacingSM)
-                .padding(.bottom, DesignTokens.spacingMD)
+                .padding(.vertical, DesignTokens.spacingSM)
             }
             .scrollContentBackground(.hidden)
             .onChange(of: commentManager.selectedCommentID, initial: true) { _, id in
                 guard let id else { return }
-                withAnimation(.easeInOut(duration: DesignTokens.animationFast)) { proxy.scrollTo(id, anchor: .top) }
+                withAnimation(.easeInOut(duration: DesignTokens.animationFast)) { proxy.scrollTo(id, anchor: .center) }
             }
             .onChange(of: commentManager.editingRevision, initial: true) {
                 guard let id = commentManager.editingCommentID else { return }
-                withAnimation(.easeInOut(duration: DesignTokens.animationFast)) { proxy.scrollTo(id, anchor: .top) }
+                withAnimation(.easeInOut(duration: DesignTokens.animationFast)) { proxy.scrollTo(id, anchor: .center) }
             }
         }
     }
 
     private var emptyState: some View {
         VStack(spacing: DesignTokens.spacingSM) {
-            Image(systemName: "text.bubble")
+            Image(systemName: "highlighter")
                 .font(.system(size: 24))
                 .foregroundStyle(.tertiary)
-            Text("No comments yet")
-                .font(.caption)
+            Text("No highlights yet")
+                .font(.callout)
                 .foregroundStyle(.secondary)
-            Text(addCommentHint)
-                .font(.caption2)
+            Text(addHighlightHint)
+                .font(.caption)
                 .foregroundStyle(.tertiary)
+                .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, DesignTokens.spacingXL)
+        .padding(.horizontal, DesignTokens.spacingMD)
     }
 
-    /// Names the Add Comment shortcut as the user has it bound, not the default.
-    private var addCommentHint: String {
-        let shortcut = ShortcutModel.current(for: "comment")
-        return shortcut.isNone ? "Select text and choose Tools > Add Comment"
-            : "Select text and press \(shortcut.displayString)"
+    /// Names the Highlight shortcut as the user has it bound, not the default.
+    private var addHighlightHint: String {
+        "Select text in the page. Then click Add Note and type your note here."
     }
 
 }
@@ -134,30 +187,33 @@ struct CommentBubbleView: View {
         let ink = resolved(.textColor)
         AnnotationNoteCard(
             pageLabel: "Page \(comment.pageIndex + 1)",
-            accessibilityLabel: "Comment on page \(comment.pageIndex + 1)", deleteLabel: "Delete Comment",
+            accessibilityLabel: "Highlight on page \(comment.pageIndex + 1)", deleteLabel: "Delete Highlight and Note",
             excerpt: presentation?.excerpt, annotationColor: presentation?.color ?? DesignTokens.commentHighlightColor,
             surface: resolved(.textBackgroundColor), ink: ink, colorScheme: colorScheme,
             isSelected: isSelected, isEditing: isEditing, canEdit: canEdit,
-            onSelect: onSelect, onEdit: onStartEditing, onDelete: onDelete
+            onSelect: onSelect, onEdit: onStartEditing, onDelete: onDelete,
+            excerptLines: (resting: 3, editing: 8), editsOnClick: true
         ) {
             if isEditing && canEdit {
                 VStack(alignment: .leading, spacing: DesignTokens.spacingSM) {
+                    AnnotationNoteTextEditor(text: Binding(get: { comment.text }, set: onTextChange),
+                        placeholder: "Type a note...", accessibilityLabel: "Note",
+                        annotationOwner: annotationOwner, textColor: ink, colorScheme: colorScheme,
+                        focusRevision: focusRevision, onDone: onStopEditing)
                     HStack(spacing: DesignTokens.spacingSM) {
                         AnnotationNoteColors(color: Binding(
                             get: { presentation?.color ?? DesignTokens.commentHighlightColor },
-                            set: onColorChange), presets: SettingsManager.shared.commentPresets)
+                            set: onColorChange), presets: SettingsManager.shared.highlightPresets)
                         Spacer()
+                        Button("Done", action: onStopEditing)
+                            .controlSize(.small)
+                            .help("Finish the note (Return). Shift-Return starts a new line.")
                     }
-                    AnnotationNoteTextEditor(text: Binding(get: { comment.text }, set: onTextChange),
-                        placeholder: "Add a comment...", accessibilityLabel: "Comment",
-                        annotationOwner: annotationOwner, textColor: ink, colorScheme: colorScheme,
-                        focusRevision: focusRevision, onDone: onStopEditing)
                 }
             } else if comment.text.isEmpty {
-                Text("Add a comment...")
+                Text(canEdit ? "Click to add a note" : "No note")
                     .font(.system(size: DesignTokens.commentFontSize))
                     .foregroundStyle(.tertiary)
-                    .italic()
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 MathTextView(text: comment.text, textColor: ink)
@@ -181,7 +237,9 @@ struct CommentBubbleView: View {
 /// text editor receives clicks directly.
 struct ClickCatcher: NSViewRepresentable {
     let onSingleClick: () -> Void
-    let onDoubleClick: () -> Void
+    /// nil: there is no double-click action, so a click acts at once and does
+    /// not wait to learn whether a second click follows.
+    let onDoubleClick: (() -> Void)?
 
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
@@ -189,21 +247,23 @@ struct ClickCatcher: NSViewRepresentable {
                                               action: #selector(Coordinator.handleSingle))
         single.numberOfClicksRequired = 1
         single.delegate = context.coordinator
-        let double = NSClickGestureRecognizer(target: context.coordinator,
-                                              action: #selector(Coordinator.handleDouble))
-        double.numberOfClicksRequired = 2
-        double.delegate = context.coordinator
         view.addGestureRecognizer(single)
-        view.addGestureRecognizer(double)
+        if onDoubleClick != nil {
+            let double = NSClickGestureRecognizer(target: context.coordinator,
+                                                  action: #selector(Coordinator.handleDouble))
+            double.numberOfClicksRequired = 2
+            double.delegate = context.coordinator
+            view.addGestureRecognizer(double)
+        }
         return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
         context.coordinator.onSingle = onSingleClick
-        context.coordinator.onDouble = onDoubleClick
+        context.coordinator.onDouble = onDoubleClick ?? {}
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(onSingleClick, onDoubleClick) }
+    func makeCoordinator() -> Coordinator { Coordinator(onSingleClick, onDoubleClick ?? {}) }
 
     final class Coordinator: NSObject, NSGestureRecognizerDelegate {
         var onSingle: () -> Void

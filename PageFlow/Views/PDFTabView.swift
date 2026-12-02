@@ -71,6 +71,46 @@ struct PDFTabView: View {
     }
 
     var body: some View {
+        // Three fixed columns: sidebar, page, notes. The side columns sit
+        // beside the page and never cover it.
+        HStack(spacing: 0) {
+            if showingOutline, pdfManager.hasDocument {
+                outlineColumn
+                Divider()
+            }
+            pageArea
+            if showingComments, pdfManager.hasDocument {
+                Divider()
+                notesColumn
+            }
+        }
+        // The page resizes in one step; PDFKit re-lays out on every frame of
+        // an animated width change.
+        .transaction(value: showingOutline) { $0.animation = nil }
+        .transaction(value: showingComments) { $0.animation = nil }
+        .pageFlowFileDropTarget(tabManager: tabManager)
+        .sheet(isPresented: showingGoToPageBinding) {
+            goToPageDialog
+        }
+        .ignoresSafeArea(.all, edges: .all)
+        .onChange(of: pdfManager.hasDocument) { _, hasDoc in
+            if !hasDoc {
+                showingOutline = false
+                showingComments = false
+                bookmarkManager.clearBookmarks()
+            }
+        }
+        .onChange(of: pdfManager.documentURL) { _, newURL in
+            bookmarkManager.loadBookmarks(for: newURL)
+        }
+        .onChange(of: commentManager.selectedCommentID) { _, newValue in
+            if newValue != nil { showingComments = true }
+        }
+        // As a book does: the voice stops when its tab is no longer the one in view.
+        .onChange(of: isActive) { _, active in if !active { pdfManager.readAloud.stop() } }
+    }
+
+    private var pageArea: some View {
         ZStack {
             if pdfManager.hasDocument {
                 PDFViewWrapper(
@@ -89,7 +129,6 @@ struct PDFTabView: View {
                 emptyState
             }
         }
-        .ignoresSafeArea(.all, edges: .all)
         .overlay {
             if isActive, isDisplayed {
                 PDFNavigationRail(pdfManager: pdfManager, bookmarkManager: bookmarkManager,
@@ -98,12 +137,6 @@ struct PDFTabView: View {
                     topInset: topChromeHeight, onShowSidebar: { showingOutline = true },
                     pageRects: pdfManager.navigationRailPageRects)
             }
-        }
-        .overlay(alignment: .topTrailing) {
-            commentsSidebarOverlay
-        }
-        .overlay(alignment: .topLeading) {
-            outlineSidebarOverlay
         }
         .overlay(alignment: .bottom) {
             // isActive gate: keeps inactive warm tabs' hover tracking areas out
@@ -121,80 +154,52 @@ struct PDFTabView: View {
                 onBarWidthChange: { findBarWidth = $0 }
             )
         }
-        .pageFlowFileDropTarget(tabManager: tabManager)
-        .sheet(isPresented: showingGoToPageBinding) {
-            goToPageDialog
+        .clipped()
+    }
+
+    /// The notes list. Only the active warm tab mounts it: an inactive tab's
+    /// invisible copy keeps AppKit machinery alive (click recognizers, the
+    /// note editor) that competes with the active tab's for clicks and focus.
+    /// A hidden tab keeps the column's width, so its page does not re-lay out
+    /// on every tab switch.
+    @ViewBuilder
+    private var notesColumn: some View {
+        if isActive {
+            CommentsSidebar(
+                commentManager: commentManager,
+                documentTitle: pdfManager.documentTitle,
+                onAddNote: { tabManager.addNoteToSelection() },
+                onClose: { showingComments = false }
+            )
+        } else {
+            Color.clear.frame(width: DesignTokens.notesPanelWidth)
         }
-        .ignoresSafeArea(.all, edges: .all)
-        .onChange(of: pdfManager.hasDocument) { _, hasDoc in
-            if !hasDoc {
+    }
+
+    /// Same gate as the notes list: the thumbnail grid's AppKit reporters and
+    /// drag machinery must not stay mounted in inactive warm tabs.
+    @ViewBuilder
+    private var outlineColumn: some View {
+        if isActive {
+            SidebarView(
+                pdfManager: pdfManager,
+                bookmarkManager: bookmarkManager,
+                isEditingPages: isEditingPagesBinding,
+                mode: Binding(
+                    get: { tabManager.pdfSidebarMode(for: tabID) },
+                    set: { tabManager.setPDFSidebarMode($0, for: tabID) }
+                ),
+                items: pdfManager.outlineItems(),
+                onClose: { showingOutline = false }
+            )
+            .environment(\.sidebarIsDocked, true)
+            .onExitCommand {
+                isEditingPages = false
                 showingOutline = false
-                showingComments = false
-                bookmarkManager.clearBookmarks()
             }
+        } else {
+            Color.clear.frame(width: DesignTokens.sidebarWidth)
         }
-        .onChange(of: pdfManager.documentURL) { _, newURL in
-            bookmarkManager.loadBookmarks(for: newURL)
-        }
-        .onChange(of: commentManager.selectedCommentID) { _, newValue in
-            if newValue != nil {
-                withAnimation(.easeInOut(duration: DesignTokens.animationFast)) {
-                    showingComments = true
-                }
-            }
-        }
-    }
-
-    private var commentsSidebarOverlay: some View {
-        ZStack(alignment: .topTrailing) {
-            // Only the active warm tab mounts its sidebar: an inactive tab's
-            // invisible copy keeps AppKit machinery alive (ClickCatcher's click
-            // recognizers, the comment text editor) that competes with the
-            // active tab's sidebar for clicks and focus — same class of bug as
-            // the SearchBar focus gate below.
-            if isActive, showingComments, pdfManager.hasDocument {
-                CommentsSidebar(
-                    commentManager: commentManager,
-                    onClose: { showingComments = false }
-                )
-                .onExitCommand { showingComments = false }
-                .padding(.top, topChromeHeight + DesignTokens.spacingXS)
-                .padding(.bottom, DesignTokens.spacingMD)
-                .padding(.trailing, DesignTokens.spacingXS)
-                .pageFlowPanelTransition(edge: .trailing)
-            }
-        }
-        .animation(.easeInOut(duration: DesignTokens.animationFast), value: showingComments)
-    }
-
-    private var outlineSidebarOverlay: some View {
-        ZStack(alignment: .topLeading) {
-            // Same gate as the comments sidebar: the thumbnail grid's AppKit
-            // reporters and drag machinery must not stay mounted in inactive
-            // warm tabs.
-            if isActive, showingOutline, pdfManager.hasDocument {
-                SidebarView(
-                    pdfManager: pdfManager,
-                    bookmarkManager: bookmarkManager,
-                    isEditingPages: isEditingPagesBinding,
-                    mode: Binding(
-                        get: { tabManager.pdfSidebarMode(for: tabID) },
-                        set: { tabManager.setPDFSidebarMode($0, for: tabID) }
-                    ),
-                    items: pdfManager.outlineItems(),
-                    onClose: { showingOutline = false }
-                )
-                .onExitCommand {
-                    isEditingPages = false
-                    showingOutline = false
-                }
-                .padding(.top, topChromeHeight + DesignTokens.spacingXS)
-                .padding(.bottom, DesignTokens.spacingMD)
-                .padding(.leading, DesignTokens.spacingXS)
-                .pageFlowPanelTransition(edge: .leading)
-            }
-        }
-        .animation(.easeInOut(duration: DesignTokens.animationFast), value: showingOutline)
     }
 
     /// The PDF Find backend as a `FindDriving`. A fresh value each `body` (no
@@ -256,7 +261,7 @@ struct PDFTabView: View {
             shorterLabels: ["\(pdfManager.currentPageIndex + 1) / \(pdfManager.pageCount)"],
             centerReservation: FindOverlay.chipReservation(barWidth: findBarWidth),
             help: "Go to page",
-            height: topChromeHeight
+            height: TopChromeView.bottomBarHeight(toolbarScale: settingsManager.toolbarScale)
         ) {
             showingGoToPage = true
         }
@@ -337,6 +342,8 @@ extension NSItemProvider {
     }
 }
 
+// Xcode previews only; the Command Line Tools have no PreviewsMacros plugin.
+#if DEBUG
 #Preview {
     PDFTabView(
         tabID: UUID(),
@@ -352,3 +359,4 @@ extension NSItemProvider {
         tabManager: TabManager()
     )
 }
+#endif

@@ -40,6 +40,12 @@ struct CustomTextEditor: NSViewRepresentable {
         textView.drawsBackground = false
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
+        // The text view must follow the scroll view's width. Without this it
+        // keeps its first width of zero, and typed text is laid out in a
+        // column of no width: the cursor shows but the words do not.
+        textView.autoresizingMask = [.width]
+        textView.minSize = NSSize(width: 0, height: 0)
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         textView.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
         textView.textContainer?.widthTracksTextView = true
         textView.textContainer?.lineFragmentPadding = 0
@@ -77,6 +83,13 @@ struct CustomTextEditor: NSViewRepresentable {
         textView.textColor = (textColor ?? DesignTokens.commentTextNSColor).withAlphaComponent(0.9)
         configureBookAppearance(textView)
         textView.onCommit = onCommit
+
+        // A scroll view that was sized before this view joined it does not
+        // resize it; match the visible width here.
+        let visibleWidth = scrollView.contentSize.width
+        if visibleWidth > 0, abs(textView.frame.width - visibleWidth) > 0.5 {
+            textView.setFrameSize(NSSize(width: visibleWidth, height: max(textView.frame.height, scrollView.contentSize.height)))
+        }
 
         let requestsFocus = focusRevision.map { context.coordinator.lastFocusRevision != $0 } ?? isFocused
         if requestsFocus, let window = scrollView.window {
@@ -161,7 +174,8 @@ final class CommentTextView: NSTextView {
         let isReturn = event.keyCode == 36
         let isShiftPressed = event.modifierFlags.contains(.shift)
 
-        if isReturn && !isShiftPressed {
+        if (isReturn && !isShiftPressed) || event.keyCode == 53 {
+            // Return or Esc finishes the note.
             onCommit()
         } else if isReturn && isShiftPressed {
             insertNewline(nil)

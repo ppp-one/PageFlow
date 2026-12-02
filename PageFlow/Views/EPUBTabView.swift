@@ -378,7 +378,7 @@ struct EPUBTabView: View {
             centerReservation: FindOverlay.chipReservation(barWidth: findBarWidth),
             notice: noticesMessage.map { message in DocumentStatusNotice(message: message) { showNotice(message) } },
             help: "Go to page",
-            height: topChromeHeight,
+            height: TopChromeView.bottomBarHeight(toolbarScale: SettingsManager.shared.toolbarScale),
             action: { if content.pagination.pageCount > 0 { showingGoToPage.wrappedValue = true } }
         )
     }

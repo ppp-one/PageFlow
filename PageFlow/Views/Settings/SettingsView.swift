@@ -9,7 +9,7 @@ import SwiftUI
 import AppKit
 
 struct SettingsView: View {
-    @State private var selectedPane: SettingsPane = .general
+    @State private var navigation = SettingsNavigation.shared
     @State private var query = ""
     @State private var shortcutQuery = ""
 
@@ -52,8 +52,8 @@ struct SettingsView: View {
 
     /// The list clears its selection on an empty click; a pane stays open.
     private var paneSelection: Binding<SettingsPane?> {
-        Binding(get: { selectedPane }, set: { pane in
-            if let pane { selectedPane = pane }
+        Binding(get: { navigation.pane }, set: { pane in
+            if let pane { navigation.pane = pane }
         })
     }
 
@@ -112,7 +112,7 @@ struct SettingsView: View {
     }
 
     private func show(_ result: SettingsSearchResult) {
-        selectedPane = result.pane
+        navigation.pane = result.pane
         if let shortcutQuery = result.shortcutQuery {
             self.shortcutQuery = shortcutQuery
         }
@@ -120,8 +120,10 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var detail: some View {
-        switch selectedPane {
+        switch navigation.pane {
         case .general: GeneralSettingsTab()
+        case .toolbar: ToolbarSettingsTab()
+        case .readAloud: ReadAloudSettingsTab()
         case .notes: NotesSettingsTab()
         case .books: BooksSettingsTab()
         case .annotations: AnnotationsSettingsTab()

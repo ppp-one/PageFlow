@@ -27,10 +27,21 @@ struct MarkdownFormatToolbar: View {
     @State private var settingsManager = SettingsManager.shared
 
     var body: some View {
-        GlassToolbarShell {
+        CustomizableToolbar(kind: .note) { item in button(for: item) }
+    }
+
+    @ViewBuilder
+    private func button(for item: ToolbarItemID) -> some View {
+        switch item {
+        case .open:
             GlassToolbarButton(icon: "doc", help: "Open a document", action: onOpenFilePicker, label: "Open")
-            Divider().frame(height: 16)
-            ZoomToolbarGroup(
+        case .sidebar:
+            SidebarToolbarButton(showingSidebar: $showingOutline)
+        case .find:
+            GlassToolbarButton(icon: "magnifyingglass", help: "Find", action: onFind, disabled: !canFind, label: "Find")
+        case .zoomOut, .actualSize, .zoomIn, .zoomToFit:
+            ZoomToolbarButton(
+                item: item,
                 canZoomOut: content.canZoomOut,
                 canZoomIn: content.canZoomIn,
                 onZoomOut: { content.zoomOut() },
@@ -41,36 +52,49 @@ struct MarkdownFormatToolbar: View {
                            label: "Fit Text to Window", help: "Fit the reading text to the window width",
                            allowsRefitting: true, action: { content.zoomToFit() })
             )
-            SidebarFindToolbarGroup(showingSidebar: $showingOutline, canFind: canFind, onFind: onFind)
-            Divider().frame(height: 16)
-            // the reference editor's host toolbar: Table, Checklist and Insert ▾; the
-            // marks live on the selection bar (doc 24 §6.12).
-            ForEach(MarkdownFormatCommand.toolbar) { command in
-                GlassToolbarButton(
-                    icon: command.iconSystemName,
-                    help: command.help,
-                    action: { content.requestFormat(command) },
-                    disabled: !content.isFormatEnabled(command),
-                    label: command.title
-                )
-            }
+        // The reference editor's host toolbar: Table, Checklist and Insert ▾;
+        // the marks live on the selection bar (doc 24 §6.12).
+        case .table:
+            formatButton(.table)
+        case .checklist:
+            formatButton(.checklist)
+        case .notesPanel:
             commentsButton
-            Menu {
-                ForEach(MarkdownFormatCommand.insertMenu) { command in
-                    Button(command.title) { content.requestFormat(command) }
-                        .disabled(!content.isFormatEnabled(command))
-                }
-            } label: {
-                GlassToolbarLabel(icon: "plus", interactive: true)
-            }
-            .menuStyle(.borderlessButton)
-            .pageFlowClickCursor()
-            .menuIndicator(.hidden)
-            .fixedSize()
-            // Follows the "Show button tooltips" setting like the other buttons.
-            .toolbarTooltip("Insert", enabled: settingsManager.showTooltips)
-            .accessibilityLabel("Insert")
+        case .insert:
+            insertMenu
+        // Not Markdown buttons (`ToolbarItemID.kinds`).
+        case .panMode, .rotate, .underline, .highlight, .addNote, .colors, .bookmark, .readAloud,
+             .textFormatting, .pageLayout, .back, .forward, .previousPage, .nextPage:
+            EmptyView()
         }
+    }
+
+    private func formatButton(_ command: MarkdownFormatCommand) -> some View {
+        GlassToolbarButton(
+            icon: command.iconSystemName,
+            help: command.help,
+            action: { content.requestFormat(command) },
+            disabled: !content.isFormatEnabled(command),
+            label: command.title
+        )
+    }
+
+    private var insertMenu: some View {
+        Menu {
+            ForEach(MarkdownFormatCommand.insertMenu) { command in
+                Button(command.title) { content.requestFormat(command) }
+                    .disabled(!content.isFormatEnabled(command))
+            }
+        } label: {
+            GlassToolbarLabel(icon: "plus", interactive: true)
+        }
+        .menuStyle(.borderlessButton)
+        .pageFlowClickCursor()
+        .menuIndicator(.hidden)
+        .fixedSize()
+        // Follows the "Show button tooltips" setting like the other buttons.
+        .toolbarTooltip("Insert", enabled: settingsManager.showTooltips)
+        .accessibilityLabel("Insert")
     }
 
     /// the reference editor's Comments button (doc 25 §1.4): "Show comments" while they

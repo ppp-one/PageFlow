@@ -1,5 +1,6 @@
 import AppKit
 import PDFKit
+import os.log
 
 enum PDFUserZoomIntent {
     case manual
@@ -13,7 +14,9 @@ extension StablePDFView {
         guard !isHiddenOrHasHiddenAncestor, let window,
               event.window == nil || event.window === window,
               let content = window.contentView else { return nil }
-        let windowPoint = event.window == nil
+        // A pinch acts where the pointer is. Its event does not always carry
+        // a usable window position, so the pointer itself is read for it.
+        let windowPoint = event.window == nil || event.type == .magnify
             ? window.convertPoint(fromScreen: NSEvent.mouseLocation)
             : event.locationInWindow
         let point = convert(windowPoint, from: nil)
@@ -47,10 +50,30 @@ extension StablePDFView {
     /// PDFKit's internal scroll view receives the gesture; the existing local
     /// monitor admits it before native delivery without replacing native sizing.
     func beginUserMagnification(with event: NSEvent) -> Bool {
-        guard event.magnification.isFinite, event.magnification != 0,
-              frontmostEventPoint(event) != nil else { return false }
-        return acceptsUserZoom()
+        guard event.magnification.isFinite else { return false }
+        if event.phase == .began { isPinchAdmitted = false }
+        defer {
+            if event.phase == .ended || event.phase == .cancelled {
+                Self.zoomLog.notice("pinch ended: scale \(self.scaleFactor), autoScales \(self.autoScales)")
+                isPinchAdmitted = false
+            }
+        }
+        // A pinch is admitted once, at its first event. Its later events go
+        // straight to PDFKit: admitting each one again rewrote the zoom state
+        // on every step and cancelled the gesture's progress.
+        if isPinchAdmitted { return true }
+        // The first event has no magnification yet. It is admitted too, so
+        // the view has left Zoom to Fit before PDFKit starts to scale.
+        guard event.magnification != 0 || event.phase == .began else { return false }
+        let isOverPage = frontmostEventPoint(event) != nil
+        isPinchAdmitted = isOverPage && acceptsUserZoom()
+        if event.phase == .began {
+            Self.zoomLog.notice("pinch began: eventWindow \(event.window != nil), overPage \(isOverPage), admitted \(self.isPinchAdmitted), scale \(self.scaleFactor), autoScales \(self.autoScales)")
+        }
+        return isPinchAdmitted
     }
+
+    private static let zoomLog = Logger(subsystem: "com.pageflow", category: "Zoom")
 
     private func acceptsUserZoom(_ intent: PDFUserZoomIntent = .manual) -> Bool {
         guard document != nil, window != nil, !isHiddenOrHasHiddenAncestor,

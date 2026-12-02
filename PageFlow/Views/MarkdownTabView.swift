@@ -273,7 +273,7 @@ struct MarkdownTabView: View {
             shorterLabels: [wordCount.wordsLabel],
             centerReservation: FindOverlay.chipReservation(barWidth: findBarWidth),
             help: "Go to line",
-            height: TopChromeView.height(toolbarScale: settingsManager.toolbarScale)
+            height: TopChromeView.bottomBarHeight(toolbarScale: settingsManager.toolbarScale)
         ) {
             tabManager.setShowingGoToPage(true, for: tabID)
         }

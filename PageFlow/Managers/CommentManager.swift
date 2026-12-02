@@ -31,11 +31,16 @@ final class CommentManager {
     var editingCommentID: UUID?
     private(set) var editingRevision = 0
 
-    /// Comments in sidebar display order (creation time). Lives here so the
-    /// display rule is testable through the manager's interface — same pattern
-    /// as `BookmarkManager.sortedBookmarks`.
+    /// Highlights in reading order: by page, then from the top of the page
+    /// down (PDF y grows upward), then left to right. The notes list reads
+    /// like the document, so a note is easy to find again.
     var sortedComments: [CommentModel] {
-        comments.sorted { $0.createdAt < $1.createdAt }
+        comments.sorted { a, b in
+            if a.pageIndex != b.pageIndex { return a.pageIndex < b.pageIndex }
+            if abs(a.bounds.maxY - b.bounds.maxY) > 1 { return a.bounds.maxY > b.bounds.maxY }
+            if a.bounds.minX != b.bounds.minX { return a.bounds.minX < b.bounds.minX }
+            return a.createdAt < b.createdAt
+        }
     }
 
     private weak var pdfManager: PDFManager?
@@ -60,7 +65,7 @@ final class CommentManager {
         if let cached = excerptCache[id], cached.anchor == anchor {
             excerpt = cached.text
         } else {
-            excerpt = anchoredExcerpt(annotation, on: page)
+            excerpt = anchoredExcerpt(annotation, on: page) ?? looseExcerpt(annotation, on: page)
             excerptCache[id] = CachedExcerpt(anchor: anchor, text: excerpt)
         }
         return Presentation(color: annotation.color, excerpt: excerpt)
@@ -199,11 +204,14 @@ final class CommentManager {
         }
     }
 
-    func selectComment(_ id: UUID?) {
+    /// `reveal` scrolls the page to the highlight. A click on the highlight
+    /// itself passes false: the reader is already looking at it, and a jump
+    /// there would move the page under the pointer.
+    func selectComment(_ id: UUID?, reveal: Bool = true) {
         selectedCommentID = id
         editingCommentID = nil
 
-        guard let id,
+        guard reveal, let id,
               let comment = comments.first(where: { $0.id == id }) else {
             return
         }
@@ -228,8 +236,73 @@ final class CommentManager {
             return false
         }
 
-        selectComment(match.key)
+        selectComment(match.key, reveal: false)
         return true
+    }
+
+    // MARK: - Highlights made outside this manager
+
+    /// Lists highlights that `AnnotationManager` just put on their pages
+    /// (Highlight command, Redo). With `edit`, the last one opens for typing,
+    /// so a note can follow the highlight at once.
+    func adopt(_ items: [(annotation: PDFAnnotation, lines: [String])], edit: Bool) {
+        guard let document = pdfManager?.document else { return }
+        var lastID: UUID?
+        for (annotation, lines) in items where isCommentHighlight(annotation) {
+            if let known = highlights.first(where: { $0.value === annotation })?.key {
+                lastID = known
+                continue
+            }
+            guard let page = annotation.page else { continue }
+            let pageIndex = document.index(for: page)
+            guard pageIndex != NSNotFound else { continue }
+            let id = UUID()
+            comments.append(CommentModel(id: id, text: annotation.contents ?? "", pageIndex: pageIndex,
+                                         bounds: annotation.bounds))
+            highlights[id] = annotation
+            // The exact selected text, while it is known. A reload reads it
+            // back from the highlight's shape.
+            if lines.count <= 32, let excerpt = excerptText(lines) {
+                excerptCache[id] = CachedExcerpt(anchor: ExcerptAnchor(annotation: annotation, page: page), text: excerpt)
+            }
+            lastID = id
+        }
+        guard edit, canEdit, let lastID else { return }
+        selectedCommentID = lastID
+        editingCommentID = lastID
+        editingRevision &+= 1
+    }
+
+    /// Drops a highlight that `AnnotationManager` took off its page (Undo of
+    /// Add Highlight). That manager owns the undo step; this only updates the list.
+    func forget(_ annotation: PDFAnnotation) {
+        guard let id = highlights.first(where: { $0.value === annotation })?.key else { return }
+        comments.removeAll { $0.id == id }
+        highlights.removeValue(forKey: id)
+        excerptCache.removeValue(forKey: id)
+        if selectedCommentID == id { selectedCommentID = nil }
+        if editingCommentID == id { editingCommentID = nil }
+    }
+
+    // MARK: - Export
+
+    /// Every highlight and its note as Markdown, in reading order.
+    func notesMarkdown(title: String) -> String {
+        var lines = ["# Notes: \(title)", ""]
+        var lastPage = -1
+        for comment in sortedComments {
+            if comment.pageIndex != lastPage {
+                lastPage = comment.pageIndex
+                lines += ["## Page \(comment.pageIndex + 1)", ""]
+            }
+            if let excerpt = presentation(for: comment.id)?.excerpt, !excerpt.isEmpty {
+                let quote = excerpt.split(separator: "\n").joined(separator: " ")
+                lines += ["> \(quote)", ""]
+            }
+            let note = comment.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !note.isEmpty { lines += [note, ""] }
+        }
+        return lines.joined(separator: "\n")
     }
 
     /// Whether the open document lets comments be added, edited or removed.
@@ -243,10 +316,18 @@ final class CommentManager {
 
     func stopEditing() {
         editingCommentID = nil
+        onEditingEnded?()
     }
 
+    /// Set by the PDF view: gives it the keyboard back when a note is done,
+    /// so the arrow keys and Space move the page again.
+    @ObservationIgnored var onEditingEnded: (() -> Void)?
+
     func commentID(for annotation: PDFAnnotation) -> UUID? {
-        annotation.userName.flatMap { UUID(uuidString: $0) }
+        // By identity first: highlights from other apps are listed under an
+        // id that is not written into the file.
+        if let id = highlights.first(where: { $0.value === annotation })?.key { return id }
+        return annotation.userName.flatMap { UUID(uuidString: $0) }
     }
 
     func updateCommentColor(_ id: UUID, color: NSColor) {
@@ -293,9 +374,10 @@ final class CommentManager {
                 let existingUUID = highlight.userName.flatMap { UUID(uuidString: $0) }
                 let isOwnID = existingUUID.map { highlights[$0] == nil } ?? false
                 let commentID = isOwnID ? existingUUID ?? UUID() : UUID()
-                if !isOwnID {
-                    // A missing or invalid userName, or one a copied page shares
-                    // (a row must stand for one highlight to be deleted with it).
+                if !isOwnID, existingUUID != nil {
+                    // An id a copied page shares (a row must stand for one
+                    // highlight to be deleted with it). A highlight from another
+                    // app keeps its author name: its id lives in memory only.
                     highlight.userName = commentID.uuidString
                 }
 
@@ -318,9 +400,9 @@ final class CommentManager {
     func adoptCopiedComments(onPageAt index: Int) {
         guard let page = pdfManager?.document?.page(at: index) else { return }
         for highlight in page.annotations.filter(isCommentHighlight) {
-            guard let id = commentID(for: highlight), let original = highlights[id], original !== highlight else { continue }
+            guard !highlights.contains(where: { $0.value === highlight }) else { continue }
             let copyID = UUID()
-            highlight.userName = copyID.uuidString
+            if highlight.userName.flatMap({ UUID(uuidString: $0) }) != nil { highlight.userName = copyID.uuidString }
             comments.append(CommentModel(id: copyID, text: highlight.contents ?? "", pageIndex: index, bounds: highlight.bounds,
                                          createdAt: highlight.modificationDate ?? Date()))
             highlights[copyID] = highlight
@@ -517,17 +599,42 @@ final class CommentManager {
         return highlight
     }
 
+    /// Every highlight is listed and can carry a note: the ones PageFlow's
+    /// Highlight and Add Comment commands make, and the ones other apps
+    /// (Preview, for example) left in the file.
     private func isCommentHighlight(_ annotation: PDFAnnotation) -> Bool {
         // No slash: PDFKit's `type` drops the one in `PDFAnnotationSubtype.highlight.rawValue` ("/Highlight").
-        guard annotation.type == "Highlight" else { return false }
+        annotation.type == "Highlight"
+    }
 
-        // Primary: userName is a valid UUID (created by PageFlow)
-        if let userName = annotation.userName, UUID(uuidString: userName) != nil {
-            return true
+    /// The text under each line of the highlight, without the strict shape
+    /// checks of `anchoredExcerpt`. It can take a few characters too many at
+    /// the ends of a line, so it is used only when that one gives up (for
+    /// example on highlights that another app made).
+    private func looseExcerpt(_ annotation: PDFAnnotation, on page: PDFPage) -> String? {
+        let bounds = annotation.bounds
+        guard bounds.origin.x.isFinite, bounds.origin.y.isFinite,
+              bounds.width.isFinite, bounds.height.isFinite, bounds.width > 0, bounds.height > 0 else { return nil }
+        let fallback = defaultCommentRect(on: page)
+        if abs(bounds.minX - fallback.minX) < 0.01 && abs(bounds.minY - fallback.minY) < 0.01 { return nil }
+
+        var lineRects: [CGRect] = []
+        let points = (annotation.quadrilateralPoints ?? []).map(\.pointValue)
+        if !points.isEmpty, points.count <= 128, points.count.isMultiple(of: 4),
+           points.allSatisfy({ $0.x.isFinite && $0.y.isFinite }) {
+            for offset in stride(from: 0, to: points.count, by: 4) {
+                let quad = points[offset..<offset + 4]
+                let xs = quad.map(\.x), ys = quad.map(\.y)
+                let rect = CGRect(x: bounds.minX + (xs.min() ?? 0), y: bounds.minY + (ys.min() ?? 0),
+                                  width: (xs.max() ?? 0) - (xs.min() ?? 0), height: (ys.max() ?? 0) - (ys.min() ?? 0))
+                // Thinner than the line, so the lines above and below stay out.
+                if rect.width > 0, rect.height > 0 { lineRects.append(rect.insetBy(dx: 0, dy: rect.height * 0.25)) }
+            }
         }
-
-        // Secondary: annotation has PageFlowType key
-        return annotation.value(forAnnotationKey: Self.pageFlowTypeKey) as? String == Self.pageFlowCommentValue
+        if lineRects.isEmpty { lineRects = [bounds] }
+        let lines = lineRects.compactMap { page.selection(for: $0)?.string }
+            .flatMap { $0.components(separatedBy: .newlines) }
+        return excerptText(lines)
     }
 
     private func removeOrphanedComment(at index: Int, id: UUID) {

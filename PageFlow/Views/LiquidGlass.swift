@@ -37,7 +37,9 @@ enum PageFlowGlassTint: Equatable {
 }
 
 extension View {
-    @ViewBuilder
+    // macOS 26 Liquid Glass (`glassEffect`) removed so the app builds with the
+    // macOS 15 SDK. Every macOS version now uses the NSVisualEffectView fill.
+    // `interactive` and `variant` are kept so call sites stay unchanged.
     func pageFlowLiquidGlassSurface(
         cornerRadius: CGFloat,
         tint: PageFlowGlassTint = .dark,
@@ -48,41 +50,14 @@ extension View {
     ) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
 
-        if #available(macOS 26.0, *) {
-            // Behind the content, not around it: glass around a view picks that view's
-            // foreground from what it samples, so labels stopped following the scheme
-            // the tint came from. A new appearance also left the old tint drawn, so the
-            // tint is the glass's identity. Small glass still adapts to its backdrop
-            // whatever its tint, so legible chrome gets a plain fill above it.
-            self
-                .background {
-                    ZStack {
-                        Color.clear
-                            .glassEffect(
-                                pageFlowGlass(variant: variant, tint: tint, tintOpacity: tintOpacity, interactive: interactive),
-                                in: shape
-                            )
-                        if tintOpacity >= DesignTokens.legibleGlassBaseTint {
-                            shape.fill(tint.color(opacity: DesignTokens.legibleGlassBaseTint))
-                        }
-                    }
-                    .id(tint)
-                }
-                .overlay(
-                    shape
-                        .strokeBorder(.white.opacity(strokeOpacity))
-                        .allowsHitTesting(false)
-                )
-        } else {
-            self
-                .background(HUDGlassFill(cornerRadius: cornerRadius, tint: tint, tintOpacity: tintOpacity))
-                .clipShape(shape)
-                .overlay(
-                    shape
-                        .strokeBorder(.white.opacity(strokeOpacity))
-                        .allowsHitTesting(false)
-                )
-        }
+        return self
+            .background(HUDGlassFill(cornerRadius: cornerRadius, tint: tint, tintOpacity: tintOpacity))
+            .clipShape(shape)
+            .overlay(
+                shape
+                    .strokeBorder(.white.opacity(strokeOpacity))
+                    .allowsHitTesting(false)
+            )
     }
 
     func pageFlowLiquidGlassPanel(
@@ -105,21 +80,6 @@ extension View {
         )
         .shadow(color: .black.opacity(DesignTokens.glassElevationShadowOpacity), radius: shadowRadius, y: shadowY)
     }
-}
-
-@available(macOS 26.0, *)
-private func pageFlowGlass(
-    variant: PageFlowGlassVariant,
-    tint: PageFlowGlassTint,
-    tintOpacity: CGFloat,
-    interactive: Bool
-) -> Glass {
-    let base: Glass = variant == .clear ? .clear : .regular
-    let glass = tintOpacity > 0
-        ? base.tint(tint.color(opacity: tintOpacity))
-        : base
-
-    return glass.interactive(interactive)
 }
 
 // MARK: - Named Glass Styles

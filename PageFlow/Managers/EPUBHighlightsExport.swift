@@ -160,8 +160,17 @@ struct EPUBHighlightsExportActions {
     }
 }
 
+// Written out by hand instead of `@Entry`: the Command Line Tools have no
+// SwiftUIMacros plugin, so `@Entry` only builds in Xcode.
+private struct EPUBHighlightsExportKey: EnvironmentKey {
+    static let defaultValue: EPUBHighlightsExportActions? = nil
+}
+
 extension EnvironmentValues {
-    @Entry var epubHighlightsExport: EPUBHighlightsExportActions?
+    var epubHighlightsExport: EPUBHighlightsExportActions? {
+        get { self[EPUBHighlightsExportKey.self] }
+        set { self[EPUBHighlightsExportKey.self] = newValue }
+    }
 }
 
 /// The Highlights sidebar's export menu.

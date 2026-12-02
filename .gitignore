@@ -40,3 +40,12 @@ listofdownloads.csv
 # Release artifacts (DMGs, Organizer exports)
 dist/
 PageFlow 20*/
+
+# Local SwiftPM build (scripts/build-local.sh)
+/LocalBuild/
+/.build/
+/.build-snapshot/
+
+# sherpa-onnx binaries and header (scripts/fetch-sherpa-onnx.sh)
+/Vendor/sherpa-onnx/lib/
+/Vendor/sherpa-onnx/CSherpaOnnx/include/c-api.h

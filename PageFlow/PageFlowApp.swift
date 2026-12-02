@@ -463,18 +463,6 @@ struct PageFlowApp: App {
             get: { settingsManager.toolbarScale },
             set: { settingsManager.toolbarScale = SettingsManager.clampedToolbarScale($0) }
         )
-        let topBarVisibilityBinding = Binding(
-            get: { settingsManager.isTopBarAlwaysVisible },
-            set: { settingsManager.isTopBarAlwaysVisible = $0 }
-        )
-        let floatingToolbarVisibilityBinding = Binding(
-            get: { settingsManager.isFloatingToolbarAlwaysVisible },
-            set: { settingsManager.isFloatingToolbarAlwaysVisible = $0 }
-        )
-        let pageIndicatorVisibilityBinding = Binding(
-            get: { settingsManager.isPageIndicatorAlwaysVisible },
-            set: { settingsManager.isPageIndicatorAlwaysVisible = $0 }
-        )
 
         // Content-routed zoom (PDF view zoom / Markdown text size) — the
         // routing lives on TabManager.
@@ -530,6 +518,7 @@ struct PageFlowApp: App {
             }
             .keyboardShortcut(for: "pauseReadAloud")
             .disabled(!epub.readAloud.isActive)
+            speakingSpeedPicker
             if epub.readAloud.hasNarration {
                 Picker("Narration Speed", selection: Binding(
                     get: { epubContent?.readAloud.narrationRate ?? 1 },
@@ -550,6 +539,19 @@ struct PageFlowApp: App {
             }
             .pickerStyle(.inline)
             .disabled(!hasDocument)
+
+            // Read Aloud for a PDF: the Mac's voice, from the selection or
+            // the page's top.
+            if let pdfManager, pdfManager.hasDocument {
+                let reader = pdfManager.readAloud.reader
+                Divider()
+                Button(reader.isActive ? reader.stopTitle : reader.startTitle) { focusedTabManager?.toggleReadAloud() }
+                    .keyboardShortcut(for: "readAloud")
+                Button(reader.state == .paused ? reader.resumeTitle : reader.pauseTitle) { reader.togglePause() }
+                    .keyboardShortcut(for: "pauseReadAloud")
+                    .disabled(!reader.isActive)
+                speakingSpeedPicker
+            }
         }
 
         Divider()
@@ -569,16 +571,8 @@ struct PageFlowApp: App {
         .keyboardShortcut(ShortcutModel.commentsPanelMenuShortcut(isMarkdown: focusedTabManager?.activeMarkdownContent != nil))
         .disabled(focusedTabManager?.canToggleComments != true)
 
-        Toggle("Always Show Top Bar", isOn: topBarVisibilityBinding)
-        .keyboardShortcut(for: "toggleTopBar")
-        .disabled(focusedTabManager == nil)
-
-        Toggle("Always Show Toolbar", isOn: floatingToolbarVisibilityBinding)
-            .keyboardShortcut(for: "toggleToolbar")
-            .disabled(focusedTabManager == nil)
-
-        Toggle("Always Show Page Number", isOn: pageIndicatorVisibilityBinding)
-            .keyboardShortcut(for: "togglePageIndicator")
+        // The top bar, toolbar and page number are fixed parts of the window
+        // now, so their "Always Show" switches are gone.
 
         Divider()
 
@@ -596,11 +590,25 @@ struct PageFlowApp: App {
         }
         .disabled(abs(settingsManager.toolbarScale - SettingsManager.defaultToolbarScale) < 0.001)
 
+        CustomizeToolbarMenuItem()
+
         Toggle("Always on Top", isOn: Binding(
             get: { focusedTabManager?.isAlwaysOnTop ?? false },
             set: { focusedTabManager?.isAlwaysOnTop = $0 }
         ))
         .disabled(focusedTabManager == nil)
+    }
+
+    /// View > Speaking Speed: the same setting as Settings > Read Aloud > Speed.
+    private var speakingSpeedPicker: some View {
+        Picker("Speaking Speed", selection: Binding(
+            get: { settingsManager.readAloudSpeed },
+            set: { settingsManager.readAloudSpeed = $0 }
+        )) {
+            ForEach(SettingsManager.readAloudSpeeds, id: \.self) { speed in
+                Text(speed == 1 ? "Normal" : "\(speed.formatted())×").tag(speed)
+            }
+        }
     }
 
     // MARK: - Go Menu
@@ -911,6 +919,19 @@ struct PageFlowApp: App {
                     self.showAlert(message: "Failed to save: \(error.localizedDescription)")
                 }
             }
+        }
+    }
+}
+
+/// View > Customize Toolbar…: opens Settings on the Toolbar pane. Its own
+/// view because only a view can read `openSettings`.
+private struct CustomizeToolbarMenuItem: View {
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        Button("Customize Toolbar…") {
+            SettingsNavigation.shared.pane = .toolbar
+            openSettings()
         }
     }
 }

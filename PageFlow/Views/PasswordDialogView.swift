@@ -77,6 +77,8 @@ struct PasswordDialogView: View {
     }
 }
 
+// Xcode previews only; the Command Line Tools have no PreviewsMacros plugin.
+#if DEBUG
 #Preview {
     PasswordDialogView(
         fileName: "Sample.pdf",
@@ -84,3 +86,4 @@ struct PasswordDialogView: View {
         onCancel: {}
     )
 }
+#endif
